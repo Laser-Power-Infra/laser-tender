@@ -13,7 +13,7 @@ const tipId = (key: string) => `tip-${key.replace(/[^a-z0-9]+/gi, "-")}`;
 function Groups({ tab, saved }: { tab: string | null; saved: Record<string, string> }) {
   const pathname = usePathname();
   // /reports without ?tab= shows the first report (Item wise breakup)
-  const here = pathname === "/reports" ? `/reports?tab=${tab ?? "items"}` : pathname;
+  const here = pathname === "/reports" ? `/reports?tab=${tab ?? "items"}` : pathname === "/logistics" ? `/logistics?tab=${tab ?? "ready"}` : pathname;
   const isCurrent = (href: string) => href === here || (href !== "/" && !href.includes("?") && pathname.startsWith(href));
 
   return (

@@ -295,6 +295,28 @@
       ]
     },
     {
+      "key": "TRUCK_REQ",
+      "spreadsheetId": "1t-gcDToJK3tAk66RkdGIyQoxR8TnKG3LURNsp_hZLCw",
+      "_note": "LASER POWER TRUCK REQUIREMENT DUPLICATE, shared 4 Dec 2026. Logistics guides 00/01 (Puja, 1 Dec 2026). Read only: the app never writes back. Not synced: FALSE ENQUIRY, PENDING & BULK UPLOAD REQUISITION, REQ NO CONSO, JOB MASTER, CO MASTER, DI DATA (stale, last rows Nov 2025).",
+      "tabs": [
+        {
+          "name": "MERGE ALL REQUIREMENT",
+          "headerRow": 1,
+          "_note": "checked live 4 Dec 2026 (about 8,000 rows): first column (blank header, col_1) = posting name e.g. LASER MFG SALE; REQ NO, LOADING AREA(ERP), UNLOADING AREA (ERP), NO OF TRUCKS, TRUCK TYPE, URGENCY, INTRANSIT DAYS, CANCELLATION STATUS, OFF DAYS, REQUIREMENT DATE, REQUISITION BY, ERP DI NO, PARTY NAME, FO NO, AUCTION NO, TP NAME"
+        },
+        {
+          "name": "REQ VS FREIGHT ORDER",
+          "headerRow": 1,
+          "_note": "checked live 4 Dec 2026: first column (header 'b') = REQ NO; FO NO, ALL TRUCK PLACED, TP NAME"
+        },
+        {
+          "name": "FO NO VS TRUCK NO",
+          "headerRow": 1,
+          "_note": "checked live 4 Dec 2026: one row per truck: FO NO, DATE, TRUCK NO, MOBILE NO., TRANSPORTER, DESTINATION, PLACED DATE"
+        }
+      ]
+    },
+    {
       "key": "PRE_APPROVED_GTP",
       "spreadsheetId": "19eQgzJkM_eAADTVtFQNJoo94D2wTHvdb4_UvZK_RRik",
       "_note": "PREE APPROVED GTP ATTACHMENT (Responses) (Copy - auto sync), shared 26 Nov 2026 in place of the original 1IwftJDe2a_5nqyfMPfQWHW7pn6lJ8sYoKr5_O2ncZWg (still 403). Source of the Power BI page Pree Aproved GTP. Not synced: tab Utility (a picklist).",

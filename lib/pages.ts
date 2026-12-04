@@ -5,7 +5,7 @@
 // in the page status list; the saved text (table page_summary) then wins over the draft here.
 // No SQL here: this file is bundled into the browser for the navigation.
 
-export const GROUPS = ['Enquiry', 'Quotation and Cost', 'Masters', 'Attachments and Approvals', 'Supply and Performance', 'Contract Execution', 'PV', 'Reports'] as const;
+export const GROUPS = ['Enquiry', 'Quotation and Cost', 'Masters', 'Attachments and Approvals', 'Supply and Performance', 'Contract Execution', 'Logistics', 'PV', 'Reports'] as const;
 export type Group = (typeof GROUPS)[number];
 
 export interface Page { no?: number; ce?: number; label: string; group: Group; href: string; summary: string }
@@ -23,6 +23,7 @@ export const GROUP_SUMMARY: Record<Group, string> = {
   'Attachments and Approvals': 'Documents that go with offers: type tests, approved GTPs, costing sheets and board approvals.',
   'Supply and Performance': 'What was supplied and how it performed: supply history and performance certificates.',
   'Contract Execution': 'Orders in hand: contracts and their execution status, lots, pending orders and raw material need.',
+  'Logistics': 'Laser freight from the ERP: material ready to ship, stock to plan trucks for, and when each FOR contract needs a truck booked.',
   'PV': 'Price variation for every docket with a PV clause: terms, base date, indices, calculated against billed.',
   'Reports': 'The status of every page, and the raw ERP lists of tenders, quotation lines and contract lines.',
 };
@@ -95,6 +96,15 @@ export const PAGES: Page[] = [
     summary: `The TVA page of the contract execution report; its content is still to be read from the report. ${CONT_EX}` },
   { ce: 5, label: 'RM req against balance MC', group: 'Contract Execution', href: report('ce-rm-req'),
     summary: `Raw material needed for the balance manufacturing clearance quantity, against stock and rates. ${CONT_EX}` },
+
+  { label: 'Ready to ship', group: 'Logistics', href: '/logistics?tab=ready',
+    summary: 'DIs made but not yet invoiced: who books the truck, the requisition and FO for each, and gaps where Laser must book but no requisition or FO exists.' },
+  { label: 'Planning', group: 'Logistics', href: '/logistics?tab=planning',
+    summary: 'Truck requisitions to plan today: pending, no freight order yet, needed by tomorrow or earlier. From the truck requirement sheet.' },
+  { label: 'Pre-planning', group: 'Logistics', href: '/logistics?tab=preplan',
+    summary: 'Inspected stock with no DI yet: trucks to plan ahead before the DI arrives. Tentative. Live from ERP.' },
+  { label: 'Booking deadlines', group: 'Logistics', href: '/logistics?tab=deadlines',
+    summary: 'Open FOR contracts with quantity still to supply: next due date and the latest date to book the truck. Live from ERP.' },
 
   { label: 'PV', group: 'PV', href: '/pv', summary: GROUP_SUMMARY.PV },
 

@@ -416,6 +416,29 @@ model SheetSnapshot {
   @@map("sheet_snapshot")
 }
 
+/// Current copy of the ERP tables served at 192.168.1.190:8090 (Laser logistics). Replaced each run by sync/logistics_sync.ts.
+model ErpSnapshot {
+  table_name String
+  row_no     Int
+  data       Json
+  synced_at  DateTime @default(now()) @db.Timestamptz(6)
+
+  @@id([table_name, row_no])
+  @@map("erp_snapshot")
+}
+
+/// What each logistics page showed on a day (view = ready | planning | preplan | deadlines), for history.
+model LogisticsHistory {
+  snapshot_date DateTime @db.Date
+  view          String
+  row_no        Int
+  data          Json
+  saved_at      DateTime @default(now()) @db.Timestamptz(6)
+
+  @@id([snapshot_date, view, row_no])
+  @@map("logistics_history")
+}
+
 model RmRate {
   rate_date  DateTime @db.Date
   rm_name    String

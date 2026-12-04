@@ -2,6 +2,7 @@ import { syncSmartsheetToDb } from "@/lib/smartsheet-sync";
 import { pool } from "@/lib/prisma";
 import { runGsheetsSync } from "@/sync/gsheets_sync";
 import { runSupplyHistorySync } from "@/sync/supply_history_sync";
+import { runLogisticsSync } from "@/sync/logistics_sync";
 import {
   applyTenderAllocationPlan,
   createTenderAllocationPlan,
@@ -31,6 +32,7 @@ export interface DailyJobsResult {
   } & Partial<Record<TenderAllocationAssignee, number>>;
   sheets?: { status: "ok" | "partial" | "failed"; tabs?: number; failed?: string[]; reason?: string };
   supply?: { status: "ok" | "failed"; rows?: number; certificates?: number; reason?: string };
+  logistics?: { status: "ok" | "partial" | "failed"; tables?: number; failed?: string[]; reason?: string };
   durationMs: number;
 }
 
@@ -164,6 +166,22 @@ export async function runDailyRefreshAndAllocate(
       const message = err instanceof Error ? err.message : String(err);
       result.supply = { status: "failed", reason: message };
       console.error("[DailyJobs] Supply history sync failed:", message);
+    }
+
+    // Laser logistics: ERP tables from the data API, then the day's history. After the sheets: the views need the truck sheet. Never part of `success`.
+    try {
+      const client = await pool.connect();   // one connection: the copy uses BEGIN/COMMIT
+      try {
+        const l = await runLogisticsSync(client);
+        result.logistics = { status: l.failed.length ? (l.tables ? "partial" : "failed") : "ok", tables: l.tables, failed: l.failed };
+        console[l.failed.length ? "warn" : "log"](`[DailyJobs] Logistics: ${l.tables} ERP tables copied${l.failed.length ? `, FAILED: ${l.failed.join(", ")}` : ""}`);
+      } finally {
+        client.release();
+      }
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      result.logistics = { status: "failed", reason: message };
+      console.error("[DailyJobs] Logistics sync failed:", message);
     }
 
     result.success = refreshed && !allocationFailed;
