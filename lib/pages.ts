@@ -102,9 +102,13 @@ export const PAGES: Page[] = [
   { label: 'Planning', group: 'Logistics', href: '/logistics?tab=planning',
     summary: 'Truck requisitions to plan today: pending, no freight order yet, needed by tomorrow or earlier. From the truck requirement sheet.' },
   { label: 'Pre-planning', group: 'Logistics', href: '/logistics?tab=preplan',
-    summary: 'Inspected stock with no DI yet: trucks to plan ahead before the DI arrives. Tentative. Live from ERP.' },
+    summary: 'Inspected stock with no DI yet: trucks to plan ahead before the DI arrives. Tentative. From the ERP copy.' },
   { label: 'Booking deadlines', group: 'Logistics', href: '/logistics?tab=deadlines',
-    summary: 'Open FOR contracts with quantity still to supply: next due date and the latest date to book the truck. Live from ERP.' },
+    summary: 'Open FOR contracts due from today: the date the truck is needed and the working day to book it by.' },
+  { label: 'Schedule overdue', group: 'Logistics', href: '/logistics?tab=overdue',
+    summary: 'Open FOR contracts already past their schedule, by customer and age, with the last invoice and DI: to verify, not yet treated as backlog.' },
+  { label: 'Gap list (7 days)', group: 'Logistics', href: '/logistics?tab=gaps',
+    summary: 'The Ready to ship gaps as saved each day for the last week, for the weekly review. Nothing is sent to anyone.' },
 
   { label: 'PV', group: 'PV', href: '/pv', summary: GROUP_SUMMARY.PV },
 

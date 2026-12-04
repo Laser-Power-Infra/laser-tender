@@ -2,15 +2,16 @@
 // Both are filled by the daily job; the page and the daily history (sync/logistics_sync.ts) use these same functions.
 import type { Db } from '../sync/lib.ts';
 import type { SfgRow } from './sfgApi.ts';
-import { readyToShip, preplan, bookingDeadlines, requisitions, planning, requisitionsByDi, type Requisition } from './logistics.ts';
+import { readyToShip, preplan, bookingDeadlines, scheduleOverdue, holidays, requisitions, planning, requisitionsByDi, addDays, type Requisition, type ReadyRow } from './logistics.ts';
 
-export const ERP_TABLES = ['oracle_open_contract', 'oracle_balance_inv_ag_di', 'oracle_balance_di_ag_ic', 'oracle_open_mc'] as const;
+export const ERP_TABLES = ['oracle_open_contract', 'oracle_balance_inv_ag_di', 'oracle_balance_di_ag_ic', 'oracle_open_mc', 'oracle_hr_holiday', 'oracle_last_3_month_sale'] as const;
 export type ErpTable = (typeof ERP_TABLES)[number];
 export const erpJob = (t: ErpTable) => `sfg:${t}`;
 
 async function erp(db: Db, table: ErpTable): Promise<SfgRow[]> {
   return (await db.query('SELECT data FROM erp_snapshot WHERE table_name = $1 ORDER BY row_no', [table])).rows.map(r => r.data);
 }
+const offDays = async (db: Db) => holidays(await erp(db, 'oracle_hr_holiday'));
 
 /** The truck requirement sheet as last synced; null = not synced yet. */
 async function sheetRequisitions(db: Db): Promise<Requisition[] | null> {
@@ -23,14 +24,24 @@ async function sheetRequisitions(db: Db): Promise<Requisition[] | null> {
 
 export const VIEWS = {
   ready: async (db: Db, today: string) => {
-    const [dis, contracts, reqs] = [await erp(db, 'oracle_balance_inv_ag_di'), await erp(db, 'oracle_open_contract'), await sheetRequisitions(db)];
-    return readyToShip(dis, contracts, today, reqs ? requisitionsByDi(reqs) : undefined);
+    const [dis, contracts, reqs, off] = [await erp(db, 'oracle_balance_inv_ag_di'), await erp(db, 'oracle_open_contract'), await sheetRequisitions(db), await offDays(db)];
+    return readyToShip(dis, contracts, today, off, reqs ? requisitionsByDi(reqs) : undefined);
   },
   planning: async (db: Db, today: string) => planning((await sheetRequisitions(db)) ?? [], today),
   preplan: async (db: Db) => preplan(await erp(db, 'oracle_balance_di_ag_ic'), await erp(db, 'oracle_open_mc'), await erp(db, 'oracle_open_contract')),
-  deadlines: async (db: Db, today: string) => bookingDeadlines(await erp(db, 'oracle_open_contract'), today),
+  deadlines: async (db: Db, today: string) => bookingDeadlines(await erp(db, 'oracle_open_contract'), today, await offDays(db)),
+  overdue: async (db: Db, today: string) =>
+    scheduleOverdue(await erp(db, 'oracle_open_contract'), today, await erp(db, 'oracle_last_3_month_sale'), await erp(db, 'oracle_balance_inv_ag_di')),
 };
 export type View = keyof typeof VIEWS;
+
+/** The gap rows of Ready to ship as saved each day (logistics_history), last 7 days, newest day first: for Puja's weekly review. */
+export async function gapHistory(db: Db, today: string): Promise<(ReadyRow & { day: string })[]> {
+  const { rows } = await db.query(`SELECT to_char(snapshot_date, 'YYYY-MM-DD') AS day, data FROM logistics_history
+                                   WHERE view = 'ready' AND snapshot_date > $1::date AND coalesce(data->>'gap', '') <> '' ORDER BY snapshot_date DESC, row_no`,
+    [addDays(today, -7)]);
+  return rows.map(r => ({ ...r.data, day: r.day }));
+}
 
 /** When the data behind the logistics pages was last refreshed (oldest successful ERP table copy), or null if never. */
 export async function lastLogisticsSync(db: Db): Promise<Date | null> {

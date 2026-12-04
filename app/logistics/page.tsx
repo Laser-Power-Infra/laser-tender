@@ -2,7 +2,7 @@
 // erp_snapshot (ERP copy) and sheet_snapshot (truck requirement sheet), both refreshed by the daily job (sync/logistics_sync.ts).
 import Link from "next/link";
 import { pool } from "@/lib/prisma";
-import { VIEWS, lastLogisticsSync } from "@/lib/logisticsData";
+import { VIEWS, gapHistory, lastLogisticsSync } from "@/lib/logisticsData";
 import { PAGES } from "@/lib/pages";
 import { FilterTable, type FilterTableRow } from "@/components/FilterTable";
 
@@ -12,9 +12,9 @@ type Cell = string | number;
 const TABS = {
   ready: {
     title: "DIs not yet invoiced",
-    cols: ["Gap", "DI no", "DI date", "Days since DI", "Party", "Item", "Contract", "Freight basis", "Who books truck", "Requisition", "FO", "DI qty", "Balance to invoice", "UM"],
+    cols: ["Gap", "DI no", "DI date", "Days since DI", "Party", "Item", "Contract", "Freight basis", "Who books truck", "Decided from", "Requisition", "Requisition by", "FO", "Truck needed", "Book by", "DI qty", "Balance to invoice", "UM"],
     load: async (today: string): Promise<Cell[][]> => (await VIEWS.ready(pool, today))
-      .map(r => [r.gap, r.diNo, r.diDate, r.daysSinceDi, r.party, r.item, r.contract, r.freightBasis, r.who, r.reqNo, r.fo, r.diQty, r.balance, r.um]),
+      .map(r => [r.gap, r.diNo, r.diDate, r.daysSinceDi, r.party, r.item, r.contract, r.freightBasis, r.who, r.source, r.reqNo, r.requisitionBy, r.fo, r.truckNeeded, r.bookBy, r.diQty, r.balance, r.um]),
   },
   planning: {
     title: "Requisitions to plan: pending, no FO, needed by tomorrow",
@@ -24,20 +24,34 @@ const TABS = {
   },
   preplan: {
     title: "Inspected, DI not yet made (tentative)",
-    cols: ["Party", "Item", "MC", "Contract", "Inspection date", "Balance DI qty", "UM", "Last DI", "DI status", "Freight basis", "Who books truck"],
+    cols: ["Party", "Item", "MC", "Contract", "Inspection date", "Balance DI qty", "UM", "Last DI", "DI status", "Freight basis", "Who books truck", "Decided from"],
     load: async (): Promise<Cell[][]> => (await VIEWS.preplan(pool))
-      .map(r => [r.party, r.item, r.mc, r.contract, r.inspectionDate, r.balDiQty, r.um, r.lastDi, r.diStatus, r.freightBasis, r.who]),
+      .map(r => [r.party, r.item, r.mc, r.contract, r.inspectionDate, r.balDiQty, r.um, r.lastDi, r.diStatus, r.freightBasis, r.who, r.source]),
   },
   deadlines: {
-    title: "Open FOR contracts: book the truck by",
-    cols: ["Contract", "Party", "Item", "Balance qty", "UM", "Next due date", "Book truck by", "Days left", "Flag"],
+    title: "Open FOR contracts due from today: book the truck by",
+    cols: ["Contract", "Party", "Item", "Balance qty", "UM", "Next due date", "Truck needed", "Book truck by", "Days left", "Flag"],
     load: async (today: string): Promise<Cell[][]> => (await VIEWS.deadlines(pool, today))
-      .map(r => [r.contract, r.party, r.item, r.balance, r.um, r.due, r.bookBy, r.daysLeft, r.flag]),
+      .map(r => [r.contract, r.party, r.item, r.balance, r.um, r.due, r.truckNeeded, r.bookBy, r.daysLeft, r.flag]),
+  },
+  overdue: {
+    title: "Schedule overdue - verify (not treated as backlog until the Laser team checks them)",
+    cols: ["Customer", "Contract", "Item", "Balance qty", "UM", "Scheduled date", "Days past schedule", "Age", "Last invoice", "Last DI"],
+    load: async (today: string): Promise<Cell[][]> => (await VIEWS.overdue(pool, today))
+      .map(r => [r.party, r.contract, r.item, r.balance, r.um, r.due, r.daysPast, r.bucket, r.lastInvoice, r.lastDi]),
+  },
+  gaps: {
+    title: "Gap list as saved each day, last 7 days",
+    cols: ["Day", "Gap", "DI no", "DI date", "Party", "Contract", "Who books truck", "Requisition", "Requisition by", "FO", "Book by"],
+    load: async (today: string): Promise<Cell[][]> => (await gapHistory(pool, today))
+      .map(r => [r.day, r.gap, r.diNo, r.diDate, r.party, r.contract, r.who, r.reqNo, r.requisitionBy ?? "", r.fo, r.bookBy ?? ""]),
   },
 } as const;
 type Tab = keyof typeof TABS;
 
-const NOTE = "ERP and truck requirement sheet as last synced (read only). Who books the truck follows the contract's freight basis (FOR: Laser, EX: customer). Book-by = due date minus 1 buffer day; in-transit days not applied yet. Gaps are shown here only; nothing is sent.";
+const NOTE = "ERP and truck requirement sheet as last synced (read only). Laser books on FOR or freight in price; customer on EX without freight; a requisition means Laser is booking. " +
+  "Truck needed = requisition date, else due date (Sundays and Laser holidays skipped; in-transit days not in any feed yet). Book by = the working day before. " +
+  "Gaps go to: requisition by, then Nilanjana, then Puja. Shown here only; nothing is sent.";
 
 export default async function LogisticsPage({ searchParams }: { searchParams: Promise<{ tab?: string }> }) {
   const sp = await searchParams;

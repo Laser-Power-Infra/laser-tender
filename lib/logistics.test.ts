@@ -1,11 +1,14 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { whoArranges, parseSchedule, nextDue, latestBookingDate, readyToShip, preplan, bookingDeadlines, parseDmy, requisitions, planning, requisitionsByDi } from './logistics.ts';
+import { bookingDecision, parseSchedule, nextDue, truckNeededBy, bookBy, holidays, readyToShip, preplan, bookingDeadlines, scheduleOverdue, parseDmy, requisitions, planning, requisitionsByDi } from './logistics.ts';
+
+const NONE = new Set<string>();
 
 test('truck sheet: requisitions, planning filter, FO from REQ VS FREIGHT ORDER', () => {
   assert.equal(parseDmy('4-Jun-2025'), '2025-06-04');
   assert.equal(parseDmy('3-Dec-26'), '2026-12-03');
   assert.equal(parseDmy('ASAP'), '');
+  assert.equal(parseDmy('04-DEC-2026'), '2026-12-04');
   const base = { col_1: 'LASER MFG SALE', 'CANCELLATION STATUS': 'PENDING', 'TRUCK TYPE\n(ERP)': 'Truck-9MT' };
   const reqs = requisitions([
     { ...base, 'REQ NO': 'LP_S-1', 'REQUIREMENT DATE': '5-Dec-2026', 'ERP DI NO': 'D126Y-10, d126y-11' },   // due tomorrow, no FO: plan
@@ -25,19 +28,37 @@ test('truck sheet: requisitions, planning filter, FO from REQ VS FREIGHT ORDER',
   assert.equal(byDi.has('D126Y-13'), false);                   // cancelled requisition does not cover the DI
   const k = [{ VRNO: 'S1', SLNO: '1', FREIGHT_BASIS: 'FOR-CPT' }, { VRNO: 'S2', SLNO: '1', FREIGHT_BASIS: 'EX' }];
   const di = (n: string, c = 'S1') => ({ DI_NO: n, DI_DATE: '2026-12-01 00:00:00', CONTRACT_NO: c, CONTRACT_SLNO: '1' });
-  const r = readyToShip([di('D126Y-12'), di('D126Y-10'), di('D126Y-13'), di('D126Y-99', 'S2')], k, '2026-12-04', byDi);
-  assert.deepEqual(r.map(x => [x.diNo, x.gap, x.reqNo, x.fo]), [
-    ['D126Y-13', 'NO REQUISITION', '', ''], ['D126Y-10', 'NO FO YET', 'LP_S-1', ''], ['D126Y-12', '', 'LP_S-3', 'FR26D-9'], ['D126Y-99', '', '', ''],
+  const r = readyToShip([di('D126Y-12'), di('D126Y-10'), di('D126Y-13'), di('D126Y-99', 'S2'), di('D126Y-11', 'S2')], k, '2026-12-04', NONE, byDi);
+  assert.deepEqual(r.map(x => [x.diNo, x.gap, x.who, x.source, x.reqNo, x.fo]), [
+    ['D126Y-13', 'NO REQUISITION', 'Laser', 'contract', '', ''],
+    ['D126Y-10', 'NO FO YET', 'Laser booking', 'requisition', 'LP_S-1', ''],
+    ['D126Y-11', 'NO FO YET; TERMS SAY CUSTOMER', 'Laser booking', 'requisition', 'LP_S-1', ''],   // requisition against EX terms: flagged
+    ['D126Y-12', '', 'Laser booking', 'requisition', 'LP_S-3', 'FR26D-9'],
+    ['D126Y-99', '', 'Customer', 'contract', '', ''],
   ]);
-  assert.equal(readyToShip([di('D126Y-13')], k, '2026-12-04')[0].gap, '');   // sheet not loaded: no gap claimed
+  assert.deepEqual([r[1].truckNeeded, r[1].bookBy], ['2026-12-05', '2026-12-04']);   // requirement date; book the working day before
+  assert.equal(readyToShip([di('D126Y-13')], k, '2026-12-04', NONE)[0].gap, '');   // sheet not loaded: no gap claimed
 });
 
-test('freight basis decides who books the truck', () => {
-  assert.equal(whoArranges('FOR-CPT'), 'Laser');
-  assert.equal(whoArranges('FOR-DAP'), 'Laser');
-  assert.equal(whoArranges('EX'), 'Customer (track pickup)');
-  assert.equal(whoArranges('CIF'), 'Export');
-  assert.equal(whoArranges(null), 'Unknown');
+test('who books the truck: terms, freight in price, requisition', () => {
+  const who = (FREIGHT_BASIS: string, UNIT_FREIGHT_RATE: string | null = null, req = false) => bookingDecision({ FREIGHT_BASIS, UNIT_FREIGHT_RATE }, req);
+  assert.deepEqual(who('FOR-CPT'), { who: 'Laser', source: 'contract', mismatch: '' });
+  assert.equal(who('FOR-DAP', '3021.9').who, 'Laser');
+  assert.equal(who('EX').who, 'Customer');
+  assert.equal(who('EX', '500').who, 'Check terms');                 // EX but freight in the price: not decided silently
+  assert.equal(who('CIF').who, 'Export');
+  assert.equal(bookingDecision(undefined).who, 'Contract not open in ERP');
+  assert.deepEqual(who('EX', null, true), { who: 'Laser booking', source: 'requisition', mismatch: 'TERMS SAY CUSTOMER' });
+  assert.equal(who('FOR-CPT', null, true).mismatch, '');
+});
+
+test('truck needed and book-by skip Sundays and Laser holidays', () => {
+  const off = holidays([{ ENTITY: 'LP', HOLIDAY_DATE: '2026-12-05' }, { ENTITY: 'GM', HOLIDAY_DATE: '2026-12-08' }]);
+  assert.deepEqual([...off], ['2026-12-05']);                          // other companies' holidays do not count
+  assert.equal(truckNeededBy('2026-12-07', NONE), '2026-12-07');       // Monday
+  assert.equal(bookBy('2026-12-07', NONE), '2026-12-05');              // Sunday skipped
+  assert.equal(bookBy('2026-12-07', off), '2026-12-04');               // and the holiday
+  assert.equal(truckNeededBy('2026-12-10', off, 4), '2026-12-04');     // 4 in-transit days land on Sunday, then the holiday
 });
 
 test('delivery schedule and next due date', () => {
@@ -48,8 +69,6 @@ test('delivery schedule and next due date', () => {
   assert.equal(nextDue(sch, 149, null), '2025-04-30');         // all billed: the last date
   assert.equal(nextDue('', 0, 'WITHIN 17-06-2026'), '2026-06-17');
   assert.equal(nextDue(null, 0, 'AS PER REQUIREMENT'), null);
-  assert.equal(latestBookingDate('2026-12-10'), '2026-12-09');
-  assert.equal(latestBookingDate('2026-12-10', 3, 1), '2026-12-05');
 });
 
 const contracts = [
@@ -59,11 +78,18 @@ const contracts = [
   { VRNO: 'S4', SLNO: '1', ITEM_CODE: 'D', FREIGHT_BASIS: 'FOR-CPT', NET_QTYORDER: '10', BILLED: '0', ORDER_PLAN_SCH: '', DELIVERY_TERMS: 'WITHIN 01-11-2026', ACC_NAME: 'P4', ITEM_NAME: 'Cable D', UM: 'KM', CLOSED_FLAG: null },
 ];
 
-test('booking deadlines: FOR only, tolerance skipped, upcoming before overdue', () => {
-  const rows = bookingDeadlines(contracts, '2026-12-17');
-  assert.deepEqual(rows.map(r => [r.contract, r.bookBy, r.daysLeft, r.flag]), [
-    ['S1/1', '2026-12-19', 2, 'BOOK NOW'],
-    ['S4/1', '2026-10-31', -47, 'OVERDUE'],
+test('booking deadlines: FOR only, tolerance skipped, past schedule moved to the verify list', () => {
+  const rows = bookingDeadlines(contracts, '2026-12-17', NONE);
+  assert.deepEqual(rows.map(r => [r.contract, r.due, r.truckNeeded, r.bookBy, r.daysLeft, r.flag]), [
+    ['S1/1', '2026-12-20', '2026-12-19', '2026-12-18', 1, 'BOOK NOW'],   // due on a Sunday
+  ]);
+  const more = [...contracts, { ...contracts[3], VRNO: 'S5', ACC_NAME: 'P5', DELIVERY_TERMS: 'WITHIN 10-12-2026' }];
+  const o = scheduleOverdue(more, '2026-12-17',
+    [{ CONTRACT_VRNO: 'S4', CONTRACT_SLNO: '1', SALE_BILL_DATE: '04-DEC-2026', DI_DATE: '2026-12-01 00:00:00' }],
+    [{ CONTRACT_NO: 'S4', CONTRACT_SLNO: '1', DI_DATE: '2026-12-10 00:00:00' }]);
+  assert.deepEqual(o.map(r => [r.party, r.contract, r.daysPast, r.bucket, r.lastInvoice, r.lastDi]), [
+    ['P4', 'S4/1', 46, '30 to 90 days', '2026-12-04', '2026-12-10'],
+    ['P5', 'S5/1', 7, 'under 30 days', 'none in 3 months', 'none in 3 months'],
   ]);
 });
 
@@ -73,8 +99,8 @@ test('ready to ship joins the DI to its contract terms; pre-plan goes through th
     { DI_NO: 'D1', DI_DATE: '2026-12-02 00:00:00', CONTRACT_NO: 'S1', CONTRACT_SLNO: '1', ACC_NAME: 'P1', ITEM_NAME: 'Cable A', DI_QTY: '2', BAL_TO_SALE: '2', AUM: 'KM' },
     { DI_NO: 'D9', DI_DATE: '2026-11-01 00:00:00', CONTRACT_NO: 'S9', CONTRACT_SLNO: '1', ACC_NAME: 'P9', ITEM_NAME: 'X', DI_QTY: '1', BAL_TO_SALE: '1', AUM: 'KM' },
   ];
-  const r = readyToShip(dis, contracts, '2026-12-04');
-  assert.deepEqual(r.map(x => [x.diNo, x.who, x.daysSinceDi]), [['D1', 'Laser', 2], ['D9', 'Contract not open in ERP', 33], ['D2', 'Customer (track pickup)', 3]]);
+  const r = readyToShip(dis, contracts, '2026-12-04', NONE);
+  assert.deepEqual(r.map(x => [x.diNo, x.who, x.daysSinceDi, x.truckNeeded]), [['D1', 'Laser', 2, '2026-12-19'], ['D9', 'Contract not open in ERP', 33, ''], ['D2', 'Customer', 3, '']]);
   assert.equal(r[2].item, 'Cable B');
 
   const p = preplan(
