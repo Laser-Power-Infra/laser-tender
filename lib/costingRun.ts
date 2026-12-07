@@ -12,8 +12,11 @@ const RATE_TAB = "DAILY MKT CP";
 const norm = (s: string) => s.replace(/\s+/g, " ").trim().toLowerCase();
 const num = (v: unknown) => (v == null ? null : Number(v));
 
-/** Drum cost per km as in Touhid's costings: cost per drum x 1000 / standard length (m)  (e.g. 2724 / 0.5 km = 5448).
- *  Item -> drum + standard length from CIRCULARS "STD DRUM MAP", drum -> cost from "STD DRUM COST" (both read from sheet_snapshot).
+/** Drum cost per km = cost per drum x 1000 / standard length (m), as in Touhid's costings (e.g. 2724 / 0.5 km = 5448).
+ *  Item -> drum + standard length from CIRCULARS "STD DRUM MAP". Cost per drum = the drum's actual BOM cost: DRUM MASTER
+ *  column N "BOM Drum Cost (Rs)" (drum_master.cost_col_n), which every drum now has (Puja, 7 Dec 2026). The old
+ *  STD DRUM COST rate is no longer used for costing; it is only quoted in the note when it differs. A BOM drum cost of 0
+ *  marks a returnable drum: drum cost 0, not a gap.
  *  Anything missing -> 0 with a note that says what is missing; nothing is assumed. */
 async function drumPerKm(db: Db, it: { propose_erp_item: string | null; unit: string | null; party_length: string | null }): Promise<{ perKm: number; note: string }> {
   const zero = (why: string) => ({ perKm: 0, note: `drum cost per unit = 0: ${why}` });
@@ -25,13 +28,19 @@ async function drumPerKm(db: Db, it: { propose_erp_item: string | null; unit: st
   const map = await snap("STD DRUM MAP", "ITEM CODE", code);
   if (!map) return zero(`item ${code} not in STD DRUM MAP`);
   const drumCode = String(map["DRUM CODE"] ?? "").trim(), len = Number(String(map["STD LENGTH (M)"] ?? "").replace(/,/g, ""));
-  const cost = await snap("STD DRUM COST", "DRUM CODE", drumCode);
-  const perDrum = Number(String(cost?.["DRUM COST PER DRUM (Rs)"] ?? "").replace(/,/g, ""));
   if (!drumCode || !(len > 0)) return zero(`STD DRUM MAP has no drum / standard length for item ${code}`);
-  if (!cost || !(perDrum > 0)) return zero(`drum ${drumCode} has no cost in STD DRUM COST`);
+  const master = (await db.query("SELECT cost_col_n FROM drum_master WHERE btrim(drum_code) = $1 LIMIT 1", [drumCode])).rows[0] as { cost_col_n: string | number | null } | undefined;
+  const perDrum = master?.cost_col_n == null ? NaN : Number(master.cost_col_n);
+  const std = Number(String((await snap("STD DRUM COST", "DRUM CODE", drumCode))?.["DRUM COST PER DRUM (Rs)"] ?? "").replace(/,/g, ""));
+  const stdNote = std > 0 ? ` (old STD DRUM COST rate Rs ${std}, not used)` : "";
+  if (!master) return zero(`drum ${drumCode} is not in DRUM MASTER - its BOM drum cost is needed${stdNote}`);
+  if (!Number.isFinite(perDrum) || perDrum < 0) return zero(`drum ${drumCode} has no BOM drum cost in DRUM MASTER column N${stdNote}`);
+  // A BOM drum cost of 0 means a returnable drum (Puja, 7 Dec 2026): no drum cost, and nothing to flag.
+  if (perDrum === 0) return { perKm: 0, note: `drum cost/km 0: drum ${drumCode} is a returnable drum (BOM drum cost 0 in DRUM MASTER column N)` };
   const perKm = Math.round((perDrum * 1000 / len) * 100) / 100;
   const party = String(it.party_length ?? "").trim();
-  return { perKm, note: `drum cost/km ${perKm} = drum ${drumCode} Rs ${perDrum} x 1000 / std length ${len} m (STD DRUM MAP + STD DRUM COST; cost source: ${cost["COST SOURCE"] ?? "?"})`
+  return { perKm, note: `drum cost/km ${perKm} = drum ${drumCode} BOM cost Rs ${perDrum} x 1000 / std length ${len} m (STD DRUM MAP + DRUM MASTER column N, the drum's actual BOM)`
+    + (std > 0 && std !== perDrum ? `; old STD DRUM COST rate was Rs ${std}` : "")
     + (party ? `; PARTY LENGTH "${party}" is set on the line - verify the drum and length` : "") };
 }
 

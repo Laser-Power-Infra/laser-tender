@@ -21,5 +21,5 @@
 ## Answered from data (24 Nov 2026, CLAUDE COSTINGS sheet)
 
 - **Q8 markup order (partly):** Touhid's 265 costed items (tab TOUHID ITEMS) give cost = RM + drum per km; 1st EXW = cost x (1 + MFG %) on 265 of 265; EXW = 1st EXW x (1 + Intt % + Insp %) on the 3 items that carry them; price = EXW x 1.18 on 260 of 265. `costing/engine.ts applyMarkups` now follows this. Still open: where PROF %, TTR %, special VA % and FIRM % go (no costing uses them) and how freight enters.
-- **Q11 drum cost per unit:** old costings (tab DRUM LINES) show drum cost/km = cost per drum x 1000 / standard length in m. The draft costing uses this with CIRCULARS tabs STD DRUM MAP (item -> drum, standard length) and STD DRUM COST. Still open: the rule when the party length differs from the standard length.
+- **Q11 drum cost per unit:** old costings (tab DRUM LINES) show drum cost/km = cost per drum x 1000 / standard length in m. The draft costing uses CIRCULARS STD DRUM MAP (item -> drum, standard length) and, for the cost per drum, the drum's actual BOM cost in DRUM MASTER column N (Puja, 7 Dec 2026: every drum now has its BOM; STD DRUM COST is no longer used). Still open: the rule when the party length differs from the standard length.
 - **Q10 freight per unit:** still open. Touhid's sheets carry no freight on any item, so there is nothing to derive it from.
