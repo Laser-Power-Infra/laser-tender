@@ -79,6 +79,7 @@ test('second call makes revision 2; PV uses the item base date; approved special
   await db.query(`INSERT INTO sheet_snapshot (sheet_key, tab_name, row_no, data) VALUES
     ('CIRCULARS', 'STD DRUM MAP', 2, '{"ITEM CODE":"FA1300213","DRUM CODE":"MD0100066","STD LENGTH (M)":"500"}'),
     ('CIRCULARS', 'STD DRUM COST', 2, '{"DRUM CODE":"MD0100066","DRUM COST PER DRUM (Rs)":"2724","COST SOURCE":"DRUM MASTER - old costing rate"}')`);
+  await db.query(`INSERT INTO drum_master (drum_code, cost_col_n, cost_col_d, source_ref) VALUES ('MD0100066', 3000, 2724, 'CLAUDE_COSTINGS / DRUM MASTER')`);
   const res = await draftCosting(db, 'ENQ-1', 'a@x', '2026-11-24');
   assert.equal(res.revision, 2);
 
@@ -86,12 +87,26 @@ test('second call makes revision 2; PV uses the item base date; approved special
   assert.deepEqual(runs.map(r => [r.revision, r.rm_rate_policy, r.rm_base_date]), [[2, 'PV', '2026-11-23'], [1, 'FIRM', null]]);
   const a = runs[0].items[0];
   assert.deepEqual([Number(a.rm[0].rate), a.rm[0].rate_date], [340, '2026-11-23']);
-  // every RM rated: 2616 x 340 + 10 x 132 + 717 x 100 = 962460; drum 2724 x 1000 / 500 = 5448 per km (as in Touhid's old costings)
-  // cost 967908 x (1 + 0.05 mfg + 0.10 profit + 0.02 approved VA) = 1132452.36; x (1 + 0.01 interest) = 1143776.88
+  // every RM rated: 2616 x 340 + 10 x 132 + 717 x 100 = 962460; drum: its BOM cost 3000 (DRUM MASTER column N, not the
+  // old STD DRUM COST 2724) x 1000 / 500 = 6000 per km
+  // cost 968460 x (1 + 0.05 mfg + 0.10 profit + 0.02 approved VA) = 1133098.2; x (1 + 0.01 interest) = 1144429.18
   assert.equal(Number(a.rm_cost), 962460);
-  assert.deepEqual([Number(a.drum_cost), Number(a.freight)], [5448, 0]);
-  assert.equal(Number(a.ex_works), 1143776.88);
-  assert.match(a.warnings.join('\n'), /drum cost\/km 5448 = drum MD0100066 Rs 2724 x 1000 \/ std length 500 m/);
+  assert.deepEqual([Number(a.drum_cost), Number(a.freight)], [6000, 0]);
+  assert.equal(Number(a.ex_works), 1144429.18);
+  assert.match(a.warnings.join('\n'), /drum cost\/km 6000 = drum MD0100066 BOM cost Rs 3000 x 1000 \/ std length 500 m .*old STD DRUM COST rate was Rs 2724/);
+
+  // No BOM drum cost in DRUM MASTER: drum cost 0 with a flag, never the old STD DRUM COST rate
+  await db.query(`UPDATE drum_master SET cost_col_n = NULL`);
+  const r3 = (await readCostingRuns(db, 'id', String((await draftCosting(db, 'ENQ-1', 'a@x', '2026-11-24')).runId)))[0].items[0];
+  assert.equal(Number(r3.drum_cost), 0);
+  assert.match(r3.warnings.join('\n'), /drum MD0100066 has no BOM drum cost in DRUM MASTER column N \(old STD DRUM COST rate Rs 2724, not used\)/);
+
+  // BOM drum cost 0 = a returnable drum: cost 0, said so, no gap flagged
+  await db.query(`UPDATE drum_master SET cost_col_n = 0`);
+  const r4 = (await readCostingRuns(db, 'id', String((await draftCosting(db, 'ENQ-1', 'a@x', '2026-11-24')).runId)))[0].items[0];
+  assert.equal(Number(r4.drum_cost), 0);
+  assert.match(r4.warnings.join('\n'), /drum MD0100066 is a returnable drum/);
+  assert.doesNotMatch(r4.warnings.join('\n'), /drum cost per unit = 0/);
   assert.deepEqual((await readCostingRuns(db, 'id', runs[1].id)).map(r => r.revision), [1]);
   await assert.rejects(draftCosting(db, 'ENQ-404', 'a@x', '2026-11-24'), /No live items/);
 });
