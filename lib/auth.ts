@@ -112,6 +112,9 @@ export const authOptions: NextAuthOptions = {
 };
 
 export const isGoogleLoginEnabled = googleEnabled;
+// Google only redirects back to the deployed domain (a LAN address is not allowed),
+// so the sign-in page sends Google logins there. Unset = Google runs on the current address.
+export const googleOrigin = process.env.AUTH_GOOGLE_ORIGIN?.replace(/\/+$/, "");
 
 export async function getSessionUser(): Promise<SessionUser | null> {
   const session = await getServerSession(authOptions);

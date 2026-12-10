@@ -22,7 +22,9 @@ export function AuthForm({
   callbackUrl,
   authError,
   googleEnabled = false,
+  googleOrigin,
 }: {
+  googleOrigin?: string;
   mode: "signin" | "signup";
   callbackUrl?: string;
   authError?: string;
@@ -126,7 +128,14 @@ export function AuthForm({
           <button
             type="button"
             disabled={busy}
-            onClick={() => signIn("google", { callbackUrl: target })}
+            onClick={() => {
+              // Google only returns to the deployed domain, so the login must start there too.
+              if (googleOrigin && window.location.origin !== googleOrigin) {
+                window.location.assign(`${googleOrigin}/signin?callbackUrl=${encodeURIComponent(target)}`);
+              } else {
+                signIn("google", { callbackUrl: target });
+              }
+            }}
             className="tender-refresh-sidebar-btn"
           >
             Sign in with Google
