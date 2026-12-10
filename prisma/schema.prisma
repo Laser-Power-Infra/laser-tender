@@ -722,8 +722,16 @@ model Car {
 
 // Quotation price-move trigger (lib/priceMove.ts): one row per quotation, holding its current revision. A rise re-quotes in place
 // (rev + 1, new rate and validity, base = new price); first_quote_date stays, it starts the one-month life cycle.
+// al_qty_per_unit = BOM aluminium kg/km, markup_factor = the costing markups; closed_at = ERP contract found (lib/priceMove.ts).
 model PriceQuote {
   id               Int       @id @default(autoincrement())
+  quotation_no     String    @default("")
+  docket_no        String?
+  erp_code         String?
+  bom_id           String    @default("")
+  markup_factor    Decimal   @default(1) @db.Decimal
+  closed_at        DateTime? @db.Timestamptz(6)
+  closed_reason    String?
   party_name       String
   party_email      String
   item             String

@@ -1,24 +1,32 @@
-// Quotation price-move trigger (Deepak Goel, 10 Dec 2026, "Quotation Price-Move Trigger – App Structure").
+// Quotation price-move trigger (Deepak Goel, 10 Dec 2026, "Quotation Price-Move Trigger – App Structure"; Puja's answers 10 Dec 2026).
 // Firm quotations only, within validity and within one month of the first quotation. Against the latest base aluminium price:
 //  - rise >= 2%: withdrawal mail + new quotation at the new price; the new price becomes the base.
 //  - fall >= 2%: discount mail offering 20% of the fresh fall; 80% kept for negotiation; the fallen price becomes the base.
+// A quotation stops once an ERP contract exists against its quotation number (CONT DUMP); a lost order is not tracked.
 // Mails go to the party with the account holder in CC, through the n8n workflow "Quotation price-move – send mail (laser-tender)".
-// The doc gives no formula from aluminium price to quoted rate, so each quotation stores its aluminium quantity per unit:
-// rate change = aluminium price change x that quantity (the doc's own example: a Rs 100 fall offers Rs 20).
+//
+// Rate change follows the costing logic (costing/engine.ts applyMarkups; checked on IT1064 / BOM U1-C0003-3626, 7-Dec-2026:
+// RM cost 5,16,464.84 reproduced exactly with "Alumimium" at Rs 321/kg):
+//   change in rate per unit = change in Al Rs/kg x Al kg per unit (BOM "Aluminium Wire Rod") x (1 + MFG + PROF) x (1 + Intt + Insp + TTR)
+// The new rate always starts from the last offer (quoted rate less any discount already offered).
 // Mails never show aluminium prices: the party must not be able to work out the 80% kept for negotiation.
 import type { Db } from "../sync/lib.ts";
 import { inTransaction } from "../sync/lib.ts";
-import { googleToken } from "../sync/gsheets_sync.ts";
+import { fetchTab, googleToken } from "../sync/gsheets_sync.ts";
+import { parseSheetDate } from "../costing/pv.ts";
 
 export const RISE_TRIGGER = 0.02, FALL_TRIGGER = 0.02, DISCOUNT_SHARE = 0.2;
 const EPS = 1e-9; // a move of exactly 2% must trigger despite float rounding
+export const STALE_DAYS = 4;   // the daily rate sheet skips Sundays and holidays; older than this, the run stops
 
 export interface Quote {
-  id: number; party_name: string; party_email: string; item: string; quantity: number; unit: string | null;
-  al_qty_per_unit: number; margin: number | null; price_basis: "FIRM" | "VARIABLE";
+  id: number; quotation_no: string; docket_no: string | null; erp_code: string | null; bom_id: string;
+  party_name: string; party_email: string; item: string; quantity: number; unit: string | null;
+  al_qty_per_unit: number; markup_factor: number; margin: number | null; price_basis: "FIRM" | "VARIABLE";
   account_name: string; account_email: string;
   first_quote_date: string; rev: number; quote_date: string; validity_date: string;   // dates as YYYY-MM-DD
   quoted_rate: number; quote_al: number; base_al: number; discount_offered: number; fall_total: number;
+  closed_reason: string | null;
 }
 
 export type Decision =
@@ -39,19 +47,27 @@ export function addMonth(d: string): string {
 }
 export const lifeCycleEnd = (q: Pick<Quote, "first_quote_date">) => addMonth(q.first_quote_date);
 
+/** Markup multiplier of the costing sheet: (1 + MFG + PROF) x (1 + Intt + Insp + TTR), percentages as fractions. */
+export const markupFactor = (p: { mfg: number; prof: number; intt: number; insp: number; ttr: number }) =>
+  (1 + p.mfg + p.prof) * (1 + p.intt + p.insp + p.ttr);
+
+/** Rupees of rate per unit for each rupee per kg the aluminium price moves. */
+const perRupee = (q: Quote) => q.al_qty_per_unit * q.markup_factor;
+
 /** What the rules say to do for this quotation at today's aluminium price. Pure: the run and the query page both use it. */
 export function decide(q: Quote, alNow: number, today: string): Decision {
   const move = (alNow - q.base_al) / q.base_al;
+  if (q.closed_reason) return { kind: "NONE", reason: `closed: ${q.closed_reason}`, move };
   if (q.price_basis !== "FIRM") return { kind: "NONE", reason: "Variable (PV) quotation: not covered", move };
   if (today > q.validity_date) return { kind: "NONE", reason: "validity over", move };
   if (today > lifeCycleEnd(q)) return { kind: "NONE", reason: "life cycle (one month from the first quotation) over", move };
   if (move >= RISE_TRIGGER - EPS) {
-    // From the net rate on offer, so a rise after a fall never re-quotes below the standing offer. Same validity period, counted from today.
-    const newRate = round2(q.quoted_rate - q.discount_offered + (alNow - q.base_al) * q.al_qty_per_unit);
+    // From the last offer (net of any discount), so a rise after a fall never re-quotes below the standing offer. Same validity period, from today.
+    const newRate = round2(q.quoted_rate - q.discount_offered + (alNow - q.base_al) * perRupee(q));
     return { kind: "RISE", move, newRate, newValidity: addDays(today, days(q.quote_date, q.validity_date)) };
   }
   if (move <= -FALL_TRIGGER + EPS) {
-    const freshFall = round2((q.base_al - alNow) * q.al_qty_per_unit), discountNow = round2(freshFall * DISCOUNT_SHARE);
+    const freshFall = round2((q.base_al - alNow) * perRupee(q)), discountNow = round2(freshFall * DISCOUNT_SHARE);
     return { kind: "FALL", move, freshFall, discountNow, discountTotal: round2(q.discount_offered + discountNow), fallTotal: round2(q.fall_total + freshFall) };
   }
   return { kind: "NONE", reason: "moved less than 2% from the base price", move };
@@ -61,6 +77,7 @@ export function decide(q: Quote, alNow: number, today: string): Decision {
 export function calculation(q: Quote, alNow: number | null) {
   return {
     basePrice: q.base_al, currentPrice: alNow, move: alNow == null ? null : (alNow - q.base_al) / q.base_al,
+    rateChangeNow: alNow == null ? null : round2((alNow - q.base_al) * perRupee(q)), perRupee: round2(perRupee(q)),
     discountOffered: q.discount_offered, leftForNegotiation: round2(q.fall_total - q.discount_offered),
     netRate: round2(q.quoted_rate - q.discount_offered), lifeCycleEnd: lifeCycleEnd(q),
   };
@@ -73,18 +90,19 @@ const pct = (m: number) => `${(Math.abs(m) * 100).toFixed(2)}%`;
 const dmy = (d: string) => d.split("-").reverse().join("-");
 const per = (q: Quote) => `per ${q.unit || "unit"}`;
 const sign = (q: Quote) => `\n\nRegards,\n${q.account_name}\nLaser Power & Infra Limited`;
-const head = (q: Quote) => `Dear Sir/Madam,\n\nRef: our quotation dated ${dmy(q.quote_date)} for ${q.item}, quantity ${q.quantity} ${q.unit ?? ""}`.trimEnd() + ".";
+const ref = (q: Quote) => `our quotation no. ${q.quotation_no} dated ${dmy(q.quote_date)}`;
+const head = (q: Quote) => `Dear Sir/Madam,\n\nRef: ${ref(q)} for ${q.item}, quantity ${q.quantity} ${q.unit ?? ""}`.trimEnd() + ".";
 
 export function mailsFor(q: Quote, d: Decision, today: string): Mail[] {
   const base = { to: q.party_email, cc: q.account_email };
   if (d.kind === "RISE") return [
-    { ...base, ref: `quote-${q.id}-${q.rev}-withdraw`, subject: `Withdrawal of our quotation dated ${dmy(q.quote_date)} – ${q.item}`,
+    { ...base, ref: `quote-${q.id}-${q.rev}-withdraw`, subject: `Withdrawal of our quotation no. ${q.quotation_no} – ${q.item}`,
       body: `${head(q)}\n\nThe aluminium price has risen ${pct(d.move)} since this firm price quotation. We therefore withdraw this quotation at ${rs(round2(q.quoted_rate - q.discount_offered))} ${per(q)} with immediate effect.\n\nOur revised quotation follows in a separate mail.${sign(q)}` },
-    { ...base, ref: `quote-${q.id}-${q.rev + 1}-new`, subject: `Revised quotation – ${q.item}`,
-      body: `Dear Sir/Madam,\n\nFurther to the withdrawal of our quotation dated ${dmy(q.quote_date)}, we are pleased to quote as below:\n\nItem: ${q.item}\nQuantity: ${q.quantity} ${q.unit ?? ""}\nRate: ${rs(d.newRate)} ${per(q)} (firm price)\nQuotation date: ${dmy(today)}\nValid till: ${dmy(d.newValidity)}\n\nAll other terms remain as in our earlier quotation.${sign(q)}` },
+    { ...base, ref: `quote-${q.id}-${q.rev + 1}-new`, subject: `Revised quotation against our quotation no. ${q.quotation_no} – ${q.item}`,
+      body: `Dear Sir/Madam,\n\nFurther to the withdrawal of ${ref(q)}, we are pleased to quote as below:\n\nItem: ${q.item}\nQuantity: ${q.quantity} ${q.unit ?? ""}\nRate: ${rs(d.newRate)} ${per(q)} (firm price)\nQuotation date: ${dmy(today)}\nValid till: ${dmy(d.newValidity)}\n\nAll other terms remain as in our earlier quotation.${sign(q)}` },
   ];
   if (d.kind === "FALL") return [
-    { ...base, ref: `quote-${q.id}-${q.rev}-discount-${d.discountTotal}`, subject: `Price benefit on our quotation dated ${dmy(q.quote_date)} – ${q.item}`,
+    { ...base, ref: `quote-${q.id}-${q.rev}-discount-${d.discountTotal}`, subject: `Price benefit on our quotation no. ${q.quotation_no} – ${q.item}`,
       body: `${head(q)}\n\nThe aluminium price has come down. We are glad to pass on a discount of ${rs(d.discountNow)} ${per(q)} on this quotation${q.discount_offered ? `, in addition to the ${rs(q.discount_offered)} ${per(q)} offered earlier` : ""}.\n\nQuoted rate: ${rs(q.quoted_rate)} ${per(q)}\nTotal discount: ${rs(d.discountTotal)} ${per(q)}\nNet rate: ${rs(round2(q.quoted_rate - d.discountTotal))} ${per(q)}\nValid till: ${dmy(q.validity_date)}\n\nAll other terms remain unchanged.${sign(q)}` },
   ];
   return [];
@@ -100,42 +118,85 @@ export async function sendMail(m: Mail): Promise<string> {
   return String(out.messageId ?? "");
 }
 
-// ---- price source (section 2): the sheet link and cell are settings in app_setting ----
-export const SETTING_SHEET = "price_move_sheet_url", SETTING_CELL = "price_move_al_cell";
+// ---- price source (section 2): Circulars, DAILY RM RATES, column "Alumimium" (Rs/kg), as the costing uses. Changeable on the page. ----
+export const SETTING_SHEET = "price_move_sheet_url", SETTING_TAB = "price_move_tab", SETTING_COLUMN = "price_move_column";
+export const DEFAULT_SOURCE = {
+  sheetUrl: "https://docs.google.com/spreadsheets/d/1qATwj8rCRpyzpto_-ErKEbjKrEVEfAp0DLGJE7K47Go/edit",   // CIRCULARS in sync/sheets.config.json
+  tab: "DAILY RM RATES", column: "Alumimium",   // the sheet's own spelling
+};
+export type PriceSource = typeof DEFAULT_SOURCE;
 
-export async function readSettings(db: Db): Promise<{ sheetUrl: string; cell: string }> {
-  const { rows } = await db.query("SELECT key, value FROM app_setting WHERE key = ANY($1)", [[SETTING_SHEET, SETTING_CELL]]);
-  const get = (k: string) => rows.find(r => r.key === k)?.value ?? "";
-  return { sheetUrl: get(SETTING_SHEET), cell: get(SETTING_CELL) };
+export async function readSettings(db: Db): Promise<PriceSource> {
+  const { rows } = await db.query("SELECT key, value FROM app_setting WHERE key = ANY($1)", [[SETTING_SHEET, SETTING_TAB, SETTING_COLUMN]]);
+  const get = (k: string, d: string) => rows.find(r => r.key === k)?.value || d;
+  return { sheetUrl: get(SETTING_SHEET, DEFAULT_SOURCE.sheetUrl), tab: get(SETTING_TAB, DEFAULT_SOURCE.tab), column: get(SETTING_COLUMN, DEFAULT_SOURCE.column) };
 }
 
 export const sheetId = (url: string) => url.match(/\/spreadsheets\/d\/([\w-]+)/)?.[1] ?? (/^[\w-]{30,}$/.test(url.trim()) ? url.trim() : null);
+const num = (v: unknown) => { const n = Number(String(v ?? "").replace(/[,₹\s]/g, "")); return String(v ?? "").trim() && Number.isFinite(n) && n > 0 ? n : null; };
 
-/** The current aluminium price from the configured sheet cell. */
-export async function readAlPrice(db: Db): Promise<number> {
-  const { sheetUrl, cell } = await readSettings(db);
-  const id = sheetId(sheetUrl);
-  if (!id || !cell) throw new Error("Price sheet link or cell is not set (Price-move page, settings)");
-  const res = await fetch(`https://sheets.googleapis.com/v4/spreadsheets/${id}/values/${encodeURIComponent(cell)}?valueRenderOption=UNFORMATTED_VALUE`,
-    { headers: { Authorization: `Bearer ${await googleToken()}` } });
-  if (!res.ok) throw new Error(`Google Sheets ${res.status}: ${(await res.text()).slice(0, 200)}`);
-  const v = Number(String((await res.json()).values?.[0]?.[0] ?? "").replace(/[,₹\s]/g, ""));
-  if (!Number.isFinite(v) || v <= 0) throw new Error(`Cell ${cell} does not hold a price`);
-  return v;
+/** Newest dated row on or before today with a price in the column. Grid = header row first, then one row per date. Pure, for the test. */
+export function latestPrice(grid: unknown[][], column: string, today: string): { price: number; date: string } | null {
+  const head = (grid[0] ?? []).map(h => String(h ?? "").trim());
+  const di = head.indexOf("DATE"), ci = head.indexOf(column);
+  if (di < 0 || ci < 0) return null;
+  let best: { price: number; date: string } | null = null;
+  for (const r of grid.slice(1)) {
+    const date = parseSheetDate(String(r[di] ?? "")), price = num(r[ci]);
+    if (date && price != null && date <= today && (!best || date > best.date)) best = { price, date };
+  }
+  return best;
+}
+
+/** Today's aluminium price, read live from the sheet. Throws when the column is missing or the newest rate is stale. */
+export async function readAlPrice(db: Db, today: string): Promise<{ price: number; date: string }> {
+  const s = await readSettings(db), id = sheetId(s.sheetUrl);
+  if (!id) throw new Error("The price sheet link is not a Google Sheet link (Price-move page, settings)");
+  const p = latestPrice(await fetchTab(await googleToken(), id, s.tab), s.column, today);
+  if (!p) throw new Error(`No "${s.column}" price with a DATE in tab "${s.tab}"`);
+  if (days(p.date, today) > STALE_DAYS) throw new Error(`Newest "${s.column}" price is from ${p.date}: older than ${STALE_DAYS} days, not used`);
+  return p;
+}
+
+/** The price on a past date (the base of a new quotation), from the synced copy of the same sheet (rm_rate). */
+export async function alPriceOn(db: Db, date: string): Promise<{ price: number; date: string } | null> {
+  const s = await readSettings(db);
+  const { rows } = await db.query(`SELECT rate::float8 AS price, rate_date::text AS date FROM rm_rate WHERE rm_name = $1 AND source_tab = $2 AND rate_date <= $3::date
+    ORDER BY rate_date DESC LIMIT 1`, [s.column, s.tab, date]);
+  return rows[0] ?? null;
+}
+
+/** Aluminium kg per km of a BOM in the BOM master (NON CHAIN BOM), as the costing reads it. */
+export async function bomAluminium(db: Db, bomId: string): Promise<{ kg: number; erpCode: string | null } | null> {
+  const { rows } = await db.query(`SELECT sum(consumption)::float8 AS kg, min(erp_code) AS erp_code FROM non_chain_bom WHERE btrim(bom_id) = $1 AND rm_name = 'Aluminium Wire Rod'`, [bomId.trim()]);
+  return rows[0]?.kg ? { kg: rows[0].kg, erpCode: rows[0].erp_code } : null;
+}
+
+// ---- order received: an ERP contract against the quotation number (TENDER_DUMP / CONT DUMP, as last synced) ----
+export async function closeOrdered(db: Db): Promise<number> {
+  const { rows } = await db.query(`UPDATE price_quote q SET closed_at = now(), updated_at = now(),
+      closed_reason = 'ERP contract ' || (SELECT min(s.data->>'CONTRACT_NO') FROM sheet_snapshot s WHERE s.sheet_key = 'TENDER_DUMP' AND s.tab_name = 'CONT DUMP' AND upper(btrim(s.data->>'QUOTATION_NO')) = upper(btrim(q.quotation_no)))
+    WHERE q.closed_at IS NULL AND EXISTS (SELECT 1 FROM sheet_snapshot s WHERE s.sheet_key = 'TENDER_DUMP' AND s.tab_name = 'CONT DUMP'
+      AND upper(btrim(s.data->>'QUOTATION_NO')) = upper(btrim(q.quotation_no)))
+    RETURNING q.id`);
+  return rows.length;
 }
 
 // ---- the scheduled run ----
-const QUOTE_COLS = `id, party_name, party_email, item, quantity::float8, unit, al_qty_per_unit::float8, margin::float8, price_basis, account_name, account_email,
-  first_quote_date::text, rev, quote_date::text, validity_date::text, quoted_rate::float8, quote_al::float8, base_al::float8, discount_offered::float8, fall_total::float8`;
+const QUOTE_COLS = `id, quotation_no, docket_no, erp_code, bom_id, party_name, party_email, item, quantity::float8, unit, al_qty_per_unit::float8,
+  markup_factor::float8, margin::float8, price_basis, account_name, account_email, first_quote_date::text, rev, quote_date::text, validity_date::text,
+  quoted_rate::float8, quote_al::float8, base_al::float8, discount_offered::float8, fall_total::float8, closed_reason`;
 export const selectQuotes = (where = "TRUE") => `SELECT ${QUOTE_COLS} FROM price_quote WHERE ${where} ORDER BY id DESC`;
 
-export interface RunResult { alPrice: number; checked: number; rises: number; falls: number; errors: string[] }
+export interface RunResult { alPrice: number; priceDate: string; closed: number; checked: number; rises: number; falls: number; errors: string[] }
 
 /** Check every covered quotation once. A quotation whose mail fails is left as it was and retried on the next run. `db` must be one connection. */
-export async function runPriceMove(db: Db, today: string, alNow?: number, send = sendMail): Promise<RunResult> {
-  const al = alNow ?? await readAlPrice(db);
-  const { rows: ids } = await db.query("SELECT id FROM price_quote WHERE price_basis = 'FIRM' AND validity_date >= $1::date AND first_quote_date >= ($1::date - interval '1 month')", [today]);
-  const res: RunResult = { alPrice: al, checked: ids.length, rises: 0, falls: 0, errors: [] };
+export async function runPriceMove(db: Db, today: string, alNow?: { price: number; date: string }, send = sendMail): Promise<RunResult> {
+  const { price: al, date: priceDate } = alNow ?? await readAlPrice(db, today);
+  const closed = await closeOrdered(db);
+  const { rows: ids } = await db.query(`SELECT id FROM price_quote WHERE closed_at IS NULL AND price_basis = 'FIRM' AND validity_date >= $1::date
+    AND first_quote_date >= ($1::date - interval '1 month')`, [today]);
+  const res: RunResult = { alPrice: al, priceDate, closed, checked: ids.length, rises: 0, falls: 0, errors: [] };
   for (const { id } of ids) {
     try {
       await inTransaction(db, async () => {

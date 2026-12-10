@@ -4,7 +4,7 @@ import { runPriceMove } from "@/lib/priceMove";
 import { istToday } from "@/lib/mailIngest";
 
 // Triggered by ofelia (infrastructure repo), same key as the other scheduler jobs (WORKER_API_KEY).
-// Reads the aluminium price from the configured sheet cell and runs the price-move rules on every covered Firm quotation.
+// Reads the aluminium price (Circulars, DAILY RM RATES), closes quotations with an ERP contract, and runs the price-move rules on every covered Firm quotation.
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";

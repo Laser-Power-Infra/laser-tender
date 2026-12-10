@@ -4,7 +4,7 @@ import Link from "next/link";
 import { pool } from "@/lib/prisma";
 import { getSessionUser } from "@/lib/auth";
 import { istToday } from "@/lib/mailIngest";
-import { DISCOUNT_SHARE, FALL_TRIGGER, RISE_TRIGGER, calculation, decide, readAlPrice, readSettings, selectQuotes, type Quote } from "@/lib/priceMove";
+import { DEFAULT_SOURCE, DISCOUNT_SHARE, FALL_TRIGGER, RISE_TRIGGER, calculation, decide, readAlPrice, readSettings, selectQuotes, type Quote } from "@/lib/priceMove";
 import { FilterTable } from "@/components/FilterTable";
 import { addQuoteAction, saveSettingsAction } from "@/actions/priceMove";
 
@@ -24,18 +24,18 @@ export default async function PriceMovePage({ searchParams }: { searchParams: Pr
 
   const today = istToday();
   let quotes: Quote[] = [], events: Event[] = [], problem = "";
-  let settings = { sheetUrl: "", cell: "" }, al: number | null = null, alError = "";
+  let settings = DEFAULT_SOURCE, al: number | null = null, alDate = "", alError = "";
   try {
     settings = await readSettings(pool);
     quotes = (await pool.query(selectQuotes())).rows;
     if (sp.id) events = (await pool.query(`SELECT at::text, rev, kind, base_al::float8, al_now::float8, move_pct::float8, rate_before::float8, new_rate::float8,
       discount_now::float8, discount_total::float8, message_ids, mail_error FROM price_quote_event WHERE quote_id = $1 ORDER BY id DESC`, [Number(sp.id)])).rows;
   } catch (err) {
-    if ((err as { code?: string })?.code === "42P01") problem = "Not available yet: the price_quote tables are not deployed in this database.";
+    if (["42P01", "42703"].includes((err as { code?: string })?.code ?? "")) problem = "Not available yet: the price_quote tables are not deployed in this database (migrations 20261210130000 and 20261211090000).";
     else { console.error("[PriceMove] Error:", err); problem = "This page could not be loaded. Please try again."; }
   }
   if (!problem) {
-    try { al = await readAlPrice(pool); } catch (err) { alError = err instanceof Error ? err.message : String(err); }
+    try { const p = await readAlPrice(pool, today); al = p.price; alDate = p.date; } catch (err) { alError = err instanceof Error ? err.message : String(err); }
   }
   const picked = quotes.find(q => String(q.id) === sp.id);
 
@@ -47,18 +47,19 @@ export default async function PriceMovePage({ searchParams }: { searchParams: Pr
         <>
           <section style={{ marginBottom: 16 }}>
             <p>
-              Aluminium price now: <b>{al == null ? "not available" : n2(al)}</b>{alError && ` (${alError})`}.
+              Aluminium price now: <b>{al == null ? "not available" : `Rs ${n2(al)}/kg (${dmy(alDate)})`}</b>{alError && ` (${alError})`}.
               Rules: rise of {RISE_TRIGGER * 100}% or more withdraws and re-quotes; fall of {FALL_TRIGGER * 100}% or more offers {DISCOUNT_SHARE * 100}% of the fall;
-              Firm quotations only, within validity and within one month of the first quotation. Mails go to the party, account holder in CC.
+              Firm quotations only, within validity and within one month of the first quotation; a quotation stops once an ERP contract exists against its number. Mails go to the party, account holder in CC.
             </p>
             <p style={{ fontSize: 13 }}>
-              Price sheet: {settings.sheetUrl ? <a href={settings.sheetUrl} target="_blank" rel="noreferrer">open</a> : "not set"}, cell {settings.cell || "not set"}.
-              New rate on a rise = quoted rate + (aluminium price change × aluminium quantity per unit).
+              Price: <a href={settings.sheetUrl} target="_blank" rel="noreferrer">sheet</a>, tab {settings.tab}, column {settings.column}, newest dated row.
+              Rate change per km = aluminium change (Rs/kg) × BOM aluminium kg/km × (1 + MFG + PROF) × (1 + Intt + Insp + TTR), starting from the last offer.
             </p>
             {user.role === "ADMIN" && (
               <form action={saveSettingsAction} style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "end" }}>
                 <label>Price sheet link<br /><input name="sheet_url" defaultValue={settings.sheetUrl} required className="tender-detail-input" style={{ width: 420 }} /></label>
-                <label>Aluminium price cell<br /><input name="cell" defaultValue={settings.cell} placeholder="'Rates'!B2" required className="tender-detail-input" /></label>
+                <label>Tab<br /><input name="tab" defaultValue={settings.tab} required className="tender-detail-input" /></label>
+                <label>Column<br /><input name="column" defaultValue={settings.column} required className="tender-detail-input" /></label>
                 <button type="submit" className="smartsheet-page-btn">Save price sheet</button>
               </form>
             )}
@@ -67,12 +68,12 @@ export default async function PriceMovePage({ searchParams }: { searchParams: Pr
           {picked && <Query q={picked} al={al} today={today} events={events} />}
 
           <FilterTable title="Quotations" badge="Open a quotation for its full calculation."
-            cols={["No", "Party", "Item", "Qty", "Basis", "Account holder", "First quotation", "Rev", "Quoted rate", "Valid till", "Base Al price", "Move now", "Discount offered", "Left for negotiation", "Trigger now"].map(label => ({ label }))}
+            cols={["No", "Quotation no.", "Party", "Item", "Qty", "Basis", "Account holder", "First quotation", "Rev", "Quoted rate", "Valid till", "Base Al price", "Move now", "Discount offered", "Left for negotiation", "Trigger now"].map(label => ({ label }))}
             rows={quotes.map(q => {
               const c = calculation(q, al), d = al == null ? null : decide(q, al, today);
-              const text = [String(q.id), q.party_name, q.item, `${n2(q.quantity)} ${q.unit ?? ""}`.trim(), q.price_basis, q.account_name, dmy(q.first_quote_date), String(q.rev),
+              const text = [String(q.id), q.quotation_no, q.party_name, q.item, `${n2(q.quantity)} ${q.unit ?? ""}`.trim(), q.price_basis, q.account_name, dmy(q.first_quote_date), String(q.rev),
                 n2(q.quoted_rate), dmy(q.validity_date), n2(q.base_al), pctText(c.move), n2(c.discountOffered), n2(c.leftForNegotiation),
-                d == null ? "" : d.kind === "NONE" ? d.reason : d.kind === "RISE" ? "rise: withdraw and re-quote on the next run" : "fall: discount on the next run"];
+                q.closed_reason ? `closed: ${q.closed_reason}` : d == null ? "" : d.kind === "NONE" ? d.reason : d.kind === "RISE" ? "rise: withdraw and re-quote on the next run" : "fall: discount on the next run"];
               return { text, cells: [<Link key="id" href={`${PATH}?id=${q.id}`}>{q.id}</Link>, ...text.slice(1)] };
             })} />
 
@@ -86,11 +87,12 @@ export default async function PriceMovePage({ searchParams }: { searchParams: Pr
 function Query({ q, al, today, events }: { q: Quote; al: number | null; today: string; events: Event[] }) {
   const c = calculation(q, al), d = al == null ? null : decide(q, al, today);
   const rows: [string, string][] = [
-    ["Party", `${q.party_name} (${q.party_email})`], ["Item", `${q.item}, ${n2(q.quantity)} ${q.unit ?? ""}`], ["Account holder", `${q.account_name} (${q.account_email})`],
+    ["Quotation no.", q.quotation_no], ["Party", `${q.party_name} (${q.party_email})`], ["Item", `${q.item}, ${n2(q.quantity)} ${q.unit ?? ""}`], ["Account holder", `${q.account_name} (${q.account_email})`],
     ["Price basis", q.price_basis], ["Revision", `${q.rev} dated ${dmy(q.quote_date)}, valid till ${dmy(q.validity_date)}`],
-    ["Life cycle", `${dmy(q.first_quote_date)} to ${dmy(c.lifeCycleEnd)}`], ["Quoted rate", n2(q.quoted_rate)], ["Aluminium quantity per unit", n2(q.al_qty_per_unit)],
+    ["Life cycle", `${dmy(q.first_quote_date)} to ${dmy(c.lifeCycleEnd)}`], ["Quoted rate (per km)", n2(q.quoted_rate)], ["BOM", `${q.bom_id}${q.erp_code ? ` (ERP ${q.erp_code})` : ""}: aluminium ${n2(q.al_qty_per_unit)} kg/km`],
+    ["Markup factor", `${q.markup_factor.toFixed(4)} (rate moves Rs ${n2(c.perRupee)}/km per Rs 1/kg of aluminium)`],
     ["Base price (aluminium)", n2(c.basePrice)], ["Current price (aluminium)", c.currentPrice == null ? "not available" : n2(c.currentPrice)],
-    ["Price moved", pctText(c.move)], ["Discount already offered", n2(c.discountOffered)], ["Left for negotiation", n2(c.leftForNegotiation)],
+    ["Price moved", `${pctText(c.move)}${c.rateChangeNow == null ? "" : ` (rate effect Rs ${n2(c.rateChangeNow)}/km)`}`], ["Status", q.closed_reason ? `closed: ${q.closed_reason}` : "open"], ["Discount already offered", n2(c.discountOffered)], ["Left for negotiation", n2(c.leftForNegotiation)],
     ["Net rate after discount", n2(c.netRate)], ["Next run", d == null ? "" : d.kind === "NONE" ? `nothing: ${d.reason}` : d.kind === "RISE" ? `withdraw and re-quote at ${n2(d.newRate)}` : `offer a further ${n2(d.discountNow)}`],
   ];
   return (
@@ -115,18 +117,23 @@ function AddForm({ today }: { today: string }) {
   return (
     <section style={{ marginTop: 24 }}>
       <h2 style={{ fontWeight: 600 }}>Add a quotation</h2>
+      <p style={{ fontSize: 13 }}>One line per item. The aluminium kg/km comes from the BOM; the aluminium price at quoting from the rate sheet for the quotation date. Markups as in the costing sheet (blank = 0).</p>
       <form action={addQuoteAction} style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(220px, 1fr))", gap: 8, alignItems: "end" }}>
+        {f("quotation_no", "ERP quotation no.", "text", { required: true })}
+        {f("docket_no", "Docket no.")}
         {f("party_name", "Party name", "text", { required: true })}
         {f("party_email", "Party email", "email", { required: true })}
         {f("item", "Item", "text", { required: true })}
-        {f("quantity", "Quantity", "number", num)}
-        {f("unit", "Unit (e.g. km)")}
-        {f("quoted_rate", "Quoted rate per unit", "number", num)}
-        {f("al_price", "Aluminium price at quoting", "number", num)}
-        {f("al_qty_per_unit", "Aluminium quantity per unit (in the price's unit)", "number", num)}
+        {f("bom_id", "BOM id used in the costing", "text", { required: true, placeholder: "U1-C0003-3626" })}
+        {f("quantity", "Quantity (km)", "number", num)}
+        {f("quoted_rate", "Quoted rate per km (last offer)", "number", num)}
         {f("quote_date", "Quotation date", "date", { required: true, defaultValue: today })}
         {f("validity_date", "Valid till", "date", { required: true })}
-        {f("margin", "Margin", "number", { step: "any" })}
+        {f("mfg", "MFG %", "number", { step: "any", min: "0", required: true })}
+        {f("prof", "PROF %", "number", { step: "any", min: "0" })}
+        {f("intt", "Intt %", "number", { step: "any", min: "0" })}
+        {f("insp", "Insp %", "number", { step: "any", min: "0" })}
+        {f("ttr", "TTR %", "number", { step: "any", min: "0" })}
         <label>Price basis<br />
           <select name="price_basis" className="tender-detail-input" defaultValue="FIRM"><option value="FIRM">Firm</option><option value="VARIABLE">Variable (PV)</option></select>
         </label>

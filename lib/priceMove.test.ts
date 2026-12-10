@@ -1,10 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { addMonth, calculation, decide, mailsFor, sheetId, type Quote } from './priceMove.ts';
+import { addMonth, calculation, decide, latestPrice, mailsFor, markupFactor, sheetId, type Quote } from './priceMove.ts';
 
 const q = (over: Partial<Quote> = {}): Quote => ({
-  id: 7, party_name: 'WBSEDCL', party_email: 'buyer@example.com', item: 'AB cable 3x95', quantity: 10, unit: 'km',
-  al_qty_per_unit: 1, margin: 8, price_basis: 'FIRM', account_name: 'Sales One', account_email: 'sales1@example.com',
+  id: 7, quotation_no: 'LQ26Y-00123', docket_no: 'ENQ-22360', erp_code: 'FA1100094', bom_id: 'U1-C0003-3626', party_name: 'WBSEDCL', party_email: 'buyer@example.com', item: 'AB cable 3x95', quantity: 10, unit: 'km',
+  al_qty_per_unit: 1, markup_factor: 1, margin: 8, closed_reason: null, price_basis: 'FIRM', account_name: 'Sales One', account_email: 'sales1@example.com',
   first_quote_date: '2026-12-01', rev: 1, quote_date: '2026-12-01', validity_date: '2026-12-16',
   quoted_rate: 1000, quote_al: 250, base_al: 250, discount_offered: 0, fall_total: 0, ...over,
 });
@@ -14,6 +14,25 @@ test('month end and sheet link', () => {
   assert.equal(addMonth('2027-01-31'), '2027-02-28');
   assert.equal(sheetId('https://docs.google.com/spreadsheets/d/1qATwj8rCRpyzpto_-ErKEbjKrEVEfAp0DLGJE7K47Go/edit#gid=0'), '1qATwj8rCRpyzpto_-ErKEbjKrEVEfAp0DLGJE7K47Go');
   assert.equal(sheetId('not a link'), null);
+});
+
+test('costing logic: markup factor and rate change match IT1064 (BOM U1-C0003-3626)', () => {
+  const f = markupFactor({ mfg: 0.2, prof: 0, intt: 0.02, insp: 0.005, ttr: 0 });
+  assert.equal(Math.round(f * 1e6) / 1e6, 1.23);
+  // Al 321 -> 330 Rs/kg (+2.8%) on 1,027.14 kg/km: rate up 9 x 1,027.14 x 1.23 = 11,370.44 per km
+  const d = decide(q({ quoted_rate: 658720, quote_al: 321, base_al: 321, al_qty_per_unit: 1027.14, markup_factor: f }), 330, '2026-12-05');
+  assert.equal(d.kind === 'RISE' && d.newRate, 670090.44);
+});
+
+test('rate sheet: newest dated row on or before today, blanks and future rows skipped', () => {
+  const grid = [['AL-4', 'DATE', 'Alumimium'], ['320', '9-Dec-2026', '315'], ['320', '10-Dec-2026', ''], ['320', '8-Dec-2026', '318'], ['1', '11-Dec-2026', '999'], ['1', 'x', '5']];
+  assert.deepEqual(latestPrice(grid, 'Alumimium', '2026-12-10'), { price: 315, date: '2026-12-09' });
+  assert.equal(latestPrice(grid, 'Copper', '2026-12-10'), null);
+});
+
+test('closed quotation: nothing triggers; mails carry the ERP quotation number', () => {
+  assert.equal(decide(q({ closed_reason: 'ERP contract C1' }), 300, '2026-12-05').kind, 'NONE');
+  assert.match(mailsFor(q(), decide(q(), 260, '2026-12-05'), '2026-12-05')[0].body, /Ref: our quotation no. LQ26Y-00123 dated 01-12-2026/);
 });
 
 test('below 2% nothing; exactly 2% triggers both ways', () => {
