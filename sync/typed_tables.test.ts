@@ -4,7 +4,7 @@ import { PGlite } from '@electric-sql/pglite';
 import type { Db } from './lib.ts';
 import { schemaSql } from './env.ts';
 import { rowsToSnapshot, replaceTab } from './gsheets_sync.ts';
-import { sheetDate, sheetNumber, rmRatesFromTab, nonChainBomFromTab, loadTypedTables, freightRatesFromTab, freightAbnormalFromTab, drumMasterFromTab, drumsPerTruckFromTab } from './typed_tables.ts';
+import { sheetDate, sheetNumber, rmRatesFromTab, nonChainBomFromTab, loadTypedTables, freightRatesFromTab, freightAbnormalFromTab, drumMasterFromTab, drumsPerTruckFromTab, loadCars } from './typed_tables.ts';
 import { freightPerTrip, drumFromMaster } from '../costing/rules.ts';
 
 // Header + data rows copied (cut down to a few columns) from the live sheets, 24 Nov 2026.
@@ -70,7 +70,7 @@ test('NON CHAIN BOM: header row 3, one row per BOM x RM, meta and status columns
 });
 
 test('loadTypedTables: replaces from the snapshot, idempotent, an unsynced tab keeps its rows', async () => {
-  const pglite = new PGlite();                      // the only instance in this file
+  const pglite = new PGlite();
   await pglite.exec(schemaSql());
   const db = pglite as unknown as Db;
   await replaceTab(db, 'CIRCULARS', 'DAILY RM RATES', rowsToSnapshot(RM_RATES, 1));
@@ -150,4 +150,36 @@ test('DRUMS PER TRUCK MASTER: keyed by type|size and vehicle, blank max skipped'
     { drum_code: 'STEEL|DRUM - 43 X 15 X 28 X 2.25', vehicle_type: 'TRUCK-10MT', max_drums: 7 },
     { drum_code: 'WOODEN|DRUM - 43 X 15 X 28 X 2.25', vehicle_type: 'TRUCK-10MT', max_drums: 9 },
   ]);
+});
+
+test('Full Car List -> car: stray header spaces, number spaces removed, blank skipped, repeat keeps last, odd dates kept as text', async () => {
+  // made-up rows in the layout of the live sheet (10 Dec 2026)
+  const grid = [
+    ['MAKE & MODEL ', 'CAR NUMBER', 'REG. DATE', 'INSURANCE EXPIRY DATE OF OWN DAMAGE', 'ROAD TAX PAID UPTO', ' VEHICLE STATUS '],
+    ['TEST CAR A', 'WB 01 AA 0001', '21-04- 24', '19-11-2027', 'LIFE TIME', 'VEHICLE IN USE'],
+    ['NO NUMBER', '', '01-01-2020'],
+    ['TEST CAR A (NEW ROW)', 'WB01AA0001', '', '', '', 'SOLD'],
+    ['TEST CAR B', 'od02xx9999'],
+  ];
+  const pglite = new PGlite();
+  await pglite.exec(schemaSql());
+  const db = pglite as unknown as Db;
+  await replaceTab(db, 'CAR_MAINTENANCE', 'Full Car List', rowsToSnapshot(grid, 1));
+  assert.equal(await loadCars(db), 2);
+  assert.equal(await loadCars(db), 2);
+  const rows = (await db.query('SELECT car_number, make_model, reg_date, road_tax_upto, vehicle_status FROM car ORDER BY row_no')).rows;
+  assert.deepEqual(rows, [
+    { car_number: 'WB01AA0001', make_model: 'TEST CAR A (NEW ROW)', reg_date: null, road_tax_upto: null, vehicle_status: 'SOLD' },
+    { car_number: 'OD02XX9999', make_model: 'TEST CAR B', reg_date: null, road_tax_upto: null, vehicle_status: null },
+  ]);
+  await replaceTab(db, 'CAR_MAINTENANCE', 'Full Car List', rowsToSnapshot(grid.slice(0, 2), 1));
+  await loadCars(db);
+  assert.deepEqual((await db.query('SELECT reg_date, road_tax_upto FROM car')).rows, [{ reg_date: '21-04- 24', road_tax_upto: 'LIFE TIME' }]);
+  await pglite.close();
+});
+
+test('rowsToSnapshot allColumns keeps cells right of the last header as col_N; off by default', () => {
+  const grid = [['', 'PROBLEM NOTED'], ['CAR X', '21-Aug-23', 'AC', 'FIXED']];
+  assert.deepEqual(rowsToSnapshot(grid, 1)[0].data, { col_1: 'CAR X', 'PROBLEM NOTED': '21-Aug-23' });
+  assert.deepEqual(rowsToSnapshot(grid, 1, true)[0].data, { col_1: 'CAR X', 'PROBLEM NOTED': '21-Aug-23', col_3: 'AC', col_4: 'FIXED' });
 });

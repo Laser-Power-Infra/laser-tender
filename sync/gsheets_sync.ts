@@ -7,11 +7,14 @@
 import { Db, loadConfig, inTransaction } from './lib.ts';
 import { isMain, cliPool } from './env.ts';
 import { getAccessToken } from '../lib/google-auth.ts';
-import { loadTypedTables } from './typed_tables.ts';
+import { loadTypedTables, loadCars } from './typed_tables.ts';
 
-/** Pure: turn a 2-D grid (as returned by Sheets API values.get) into snapshot rows. headerRow is 1-based. */
-export function rowsToSnapshot(grid: unknown[][], headerRow = 1): { row_no: number; data: Record<string, string> }[] {
-  const header = (grid[headerRow - 1] ?? []).map((h, i) => (String(h ?? '').trim() || `col_${i + 1}`));
+/** Pure: turn a 2-D grid (as returned by Sheets API values.get) into snapshot rows. headerRow is 1-based.
+ *  Cells right of the last header are dropped, unless allColumns: then they are kept as col_N (off by default: the rate and BOM transforms read every key). */
+export function rowsToSnapshot(grid: unknown[][], headerRow = 1, allColumns = false): { row_no: number; data: Record<string, string> }[] {
+  const head = grid[headerRow - 1] ?? [];
+  const width = allColumns ? Math.max(head.length, ...grid.slice(headerRow).map(r => r?.length ?? 0)) : head.length;
+  const header = Array.from({ length: width }, (_, i) => String(head[i] ?? '').trim() || `col_${i + 1}`);
   // de-duplicate repeated headers (Sheets allows them): "Rate", "Rate" -> "Rate", "Rate_2"
   const seen = new Map<string, number>();
   const keys = header.map(h => { const n = (seen.get(h) ?? 0) + 1; seen.set(h, n); return n === 1 ? h : `${h}_${n}`; });
@@ -57,12 +60,13 @@ export async function runGsheetsSync(db: Db, want = 'all'): Promise<{ tabs: numb
   const token = await googleToken();
   let tabs = 0;
   const failed: string[] = [];
-  for (const s of loadConfig().googleSheets.filter((x: any) => want === 'all' || x.key === want)) {
+  // oneTime sheets are a seed: loaded only when named with --sheet, never by the daily run
+  for (const s of loadConfig().googleSheets.filter((x: any) => want === 'all' ? !x.oneTime : x.key === want)) {
     for (const tab of s.tabs) {
       const started = new Date();
       const job = `gsheets:${s.key}:${tab.name}`;
       try {
-        const n = await replaceTab(db, s.key, tab.name, rowsToSnapshot(await fetchTab(token, s.spreadsheetId, tab.name), tab.headerRow ?? 1));
+        const n = await replaceTab(db, s.key, tab.name, rowsToSnapshot(await fetchTab(token, s.spreadsheetId, tab.name), tab.headerRow ?? 1, tab.allColumns === true));
         await db.query('INSERT INTO sync_log(job,started_at,finished_at,ok,rows_read,rows_written) VALUES ($1,$2,now(),true,$3,$3)', [job, started, n]);
         console.log(`[${s.key}/${tab.name}] ${n} rows`);
         tabs++;
@@ -75,6 +79,8 @@ export async function runGsheetsSync(db: Db, want = 'all'): Promise<{ tabs: numb
   }
   try { console.log('[typed tables]', await loadTypedTables(db)); }
   catch (e: any) { failed.push('typed tables'); console.error(`[typed tables] FAILED: ${e.message}`); }
+  try { console.log('[car]', await loadCars(db)); }
+  catch (e: any) { failed.push('car'); console.error(`[car] FAILED: ${e.message}`); }
   return { tabs, failed };
 }
 

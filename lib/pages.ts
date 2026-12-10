@@ -5,10 +5,13 @@
 // in the page status list; the saved text (table page_summary) then wins over the draft here.
 // No SQL here: this file is bundled into the browser for the navigation.
 
-export const GROUPS = ['Enquiry', 'Quotation and Cost', 'Masters', 'Attachments and Approvals', 'Supply and Performance', 'Contract Execution', 'Logistics', 'PV', 'Reports'] as const;
+export const GROUPS = ['Enquiry', 'Quotation and Cost', 'Masters', 'Attachments and Approvals', 'Supply and Performance', 'Contract Execution', 'Logistics', 'PV', 'Reports', 'Asset'] as const;
 export type Group = (typeof GROUPS)[number];
 
-export interface Page { no?: number; ce?: number; label: string; group: Group; href: string; summary: string }
+// `roles`: only these roles (and ADMIN) see the page; the page itself checks it too, this only hides the link.
+export interface Page { no?: number; ce?: number; label: string; group: Group; href: string; summary: string; roles?: string[] }
+/** Whether a signed-in role may open the page. */
+export const canSee = (p: Page, role?: string) => !p.roles || role === 'ADMIN' || (!!role && p.roles.includes(role));
 
 const report = (key: string) => `/reports?tab=${key}`;
 /** The key in lib/reports.ts REPORTS, for a page that is a report. */
@@ -25,6 +28,7 @@ export const GROUP_SUMMARY: Record<Group, string> = {
   'Contract Execution': 'Orders in hand: contracts and their execution status, lots, pending orders and raw material need.',
   'Logistics': 'Laser freight from the ERP: material ready to ship, stock to plan trucks for, and when each FOR contract needs a truck booked.',
   'PV': 'Price variation for every docket with a PV clause: terms, base date, indices, calculated against billed.',
+  'Asset': 'Company assets. Asset team and admins only.',
   'Reports': 'The status of every page, and the raw ERP lists of tenders, quotation lines and contract lines.',
 };
 
@@ -52,6 +56,8 @@ export const PAGES: Page[] = [
     summary: 'Costing for tender and budgetary enquiries, with their own formulas and links. Source needed.' },
   { no: 18, label: 'Quotation export and review', group: 'Quotation and Cost', href: report('quotation-review'),
     summary: 'Quotations ready to export, with review status and reviewer remarks.' },
+  { label: 'Price-move trigger', group: 'Quotation and Cost', href: '/quotations/price-move',
+    summary: 'Firm quotations watched against the aluminium price: a 2% rise withdraws and re-quotes, a 2% fall offers 20% of it. Open one for its full calculation.' },
   { no: 12, label: "Today's rate chart", group: 'Quotation and Cost', href: report('rates'),
     summary: "Today's raw material rates and how they have moved, from the Circulars sheet." },
 
@@ -79,6 +85,8 @@ export const PAGES: Page[] = [
     summary: "Claude's and Touhid's costing sheet for each docket, side by side." },
   { no: 19, label: 'Board attachment', group: 'Attachments and Approvals', href: report('board-attachment'),
     summary: 'Board approval documents linked to dockets and contracts. Source needed.' },
+  { label: 'Mail documents', group: 'Attachments and Approvals', href: report('mail-documents'),
+    summary: 'GTPs, QAPs, drawings and tender papers received by mail and saved on Drive, with the source mail. One-time copy of the mapping sheet.' },
 
   { no: 8, label: 'Supply history', group: 'Supply and Performance', href: report('supply-history'),
     summary: 'Past supplies by party and product (quantities and dates; never prices) for reference and for requirements that ask for supply records.' },
@@ -111,6 +119,9 @@ export const PAGES: Page[] = [
     summary: 'The Ready to ship gaps as saved each day for the last week, for the weekly review. Nothing is sent to anyone.' },
 
   { label: 'PV', group: 'PV', href: '/pv', summary: GROUP_SUMMARY.PV },
+
+  { label: 'Car maintenance', group: 'Asset', href: '/asset/cars', roles: ['ASSET'],
+    summary: 'Every tab of the Car Maintenance sheet: the full car list (users, insurance, road tax, PUC, documents), service records, service costs, car problems and service vendors.' },
 
   { label: 'Page status', group: 'Reports', href: report('status'),
     summary: 'Every page of the dashboard with its status: built, or created and waiting for a source. Hover summaries are edited here.' },

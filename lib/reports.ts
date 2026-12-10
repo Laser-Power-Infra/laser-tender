@@ -89,6 +89,9 @@ export const REPORTS: Record<string, Report> = {
   'approved-gtp': snap('Pre-approved GTP', 'PRE_APPROVED_GTP', 'Pree approved GTP',
     ['ITEM CODE', 'Item Name', 'Utility', 'STATE', 'Country', 'Project schem', 'APPROVAL STATUS', 'STATUS', 'Attachment Type', 'Contract Number', 'GTP ATTACHMENT', 'Timestamp'],
     undefined, 'row_no DESC'),
+  'mail-documents': snap('Mail documents', 'MAIL_DOCUMENTS', '→ Asmita Mallick',
+    ['Mail date', 'Company', 'Type', 'Status', 'File name', 'Client', 'Mail subject', 'Docket no.', 'PO no.', 'App', 'Drive link', 'Mail link'],
+    'one-time copy of Puja\'s Mail Documents Mapping sheet (7 Dec 2026)'),
   'erp-tenders': dump('ERP tenders', 'TENDER DUMP', 'VRDATE',
     ['VRNO', 'VRDATE', 'UTILITY NAME', 'CUSTOMER NAME', 'TENDER DESC', 'TENDER REFNO', 'TENDER TYPE NAME', 'DUE DATE', 'BID SUBMITTED DATE', 'MIN QTN AMT (LAKHS)', 'MAX QTN AMT (LAKHS)']),
   // shortcut: every row goes to the browser table, so the 92,000-line quotation dump is cut to the newest 20,000; move filtering to SQL if older lines are needed.

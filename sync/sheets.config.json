@@ -327,6 +327,73 @@
           "_note": "checked live 26 Nov 2026: Timestamp, ITEM CODE, Utility, STATE, Country, Project schem, GTP ATTACHMENT (Drive link), APPROVAL STATUS, Attachment Type, Contract Number, Item Name, STATUS"
         }
       ]
+    },
+    {
+      "key": "CAR_MAINTENANCE",
+      "spreadsheetId": "1OkTg5Mse9FVCvFyWR45GPiM1ujqrY-TdNqAOzajD9oM",
+      "_note": "CAR MAINTENANCE SHEET, shared 10 Dec 2026. Every tab but AKSHAY MEHERA BILL (a title row, no data) is synced and shown under Asset > Car maintenance (ASSET and ADMIN only); Sheet4 is shown merged into OLD SERVICE RECORD. Full Car List also feeds table car; the other tabs are read from sheet_snapshot. allColumns: the tab has data in columns with no header, kept as col_N.",
+      "tabs": [
+        {
+          "name": "Full Car List",
+          "headerRow": 1,
+          "_note": "checked live 10 Dec 2026 (54 cars): MAKE & MODEL, CAR NUMBER, REG. DATE, MFG DATE, OWNER, ENGINE NO, CHASSIS NO, Location, USED BY, STATE LOCATION, DATE OF PURCHASE, VENDOR, Policy Vendor/Comapny, POLICY NO, INSURANCE EXPIRY DATE OF OWN DAMAGE, ROAD TAX PAID UPTO, PUC, REMARKS, VEHICLE STATUS, ALL DOCS AVAILABLE. Headers carry stray spaces (rowsToSnapshot trims them)."
+        },
+        {
+          "name": "NEW SERVICE RECORD",
+          "headerRow": 1,
+          "_note": "checked live 10 Dec 2026 (45 rows): SL NO, CAR MODEL, REG NO., LAST SERVICE DATE, NEXT SERVICE DATE, REMARKS, Contact No. & Name, Service Workshop Location, RSA NUMBER"
+        },
+        {
+          "name": "OLD SERVICE RECORD",
+          "headerRow": 1,
+          "_note": "checked live 10 Dec 2026 (165 rows): Car Model, RC NO., WORK, PICK UP DATE, KM, NEXT SERVICING, RETURN DATE, AMOUNT, REMARKS, INSURANCE CLAIM BY DRIVER, year, periodic service"
+        },
+        {
+          "name": "Pivot Table 1",
+          "headerRow": 2,
+          "_note": "row 1 = pivot title (SUM of AMOUNT, year); row 2 = Car Model, periodic service, 2022..2025, Grand Total"
+        },
+        {
+          "name": "CAR PROBLEM",
+          "headerRow": 1,
+          "allColumns": true,
+          "_note": "header row has only PROBLEM NOTED in col B; data runs to col G (car, date, problem, action taken)"
+        },
+        {
+          "name": "Sheet3",
+          "headerRow": 1,
+          "allColumns": true,
+          "_note": "Car Model, RC NO., Owner of the Car, Location, purchase / policy / insurance / road tax, last Service, km, Frequency, Exp. 18-19; cols M-N have no header (phone, ERP note)"
+        },
+        {
+          "name": "Sheet13",
+          "headerRow": 1,
+          "_note": "CAR MODEL, REGISTRATION NO., USED BY, DEPT"
+        },
+        {
+          "name": "Sheet4",
+          "headerRow": 1,
+          "_note": "Car Model, RC NO., Owner of the Car, Location, JOB DETAILS, LASE SERVICE DATE, VENDOR, CONTACT NO"
+        },
+        {
+          "name": "SERVICE VENDOR",
+          "headerRow": 1,
+          "_note": "Car Model, RC NO., Owner of the Car, Location, VENDOR (3 columns: VENDOR, VENDOR_2, VENDOR_3), #N/A"
+        }
+      ]
+    },
+    {
+      "key": "MAIL_DOCUMENTS",
+      "spreadsheetId": "1589ghckqGydZe-yiPstvdaPGWGr-cCu9xIyusa0Y8N8",
+      "oneTime": true,
+      "_note": "Puja's Mail Documents Mapping (mails 4, 5 and 7 Dec 2026): mail attachments already saved on Drive, mapped to Asmita. One-time seed: the daily sync skips it; load with npm run sync:gsheets -- --sheet MAIL_DOCUMENTS.",
+      "tabs": [
+        {
+          "name": "→ Asmita Mallick",
+          "headerRow": 2,
+          "_note": "row 1 is a title. Checked live 7 Dec 2026: Mail date, Company, Type, Status, File name, Client, Mail subject, Docket no., PO no., App, Drive link, Duplicate check, Mail link"
+        }
+      ]
     }
   ],
   "googleSheetsDiscovery": {

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { PGlite } from '@electric-sql/pglite';
 import type { Db } from '../sync/lib.ts';
 import { schemaSql } from '../sync/env.ts';
-import { readEnquiryTenders, readEnquiryDetail, readNewEnquiries } from './enquiryRead.ts';
+import { ensureTenderRows, readEnquiryTenders, readEnquiryDetail, readNewEnquiries } from './enquiryRead.ts';
 
 // One PGlite for the whole file, schema reset per test (several instances crash V8 here).
 let pglite: PGlite | undefined;
@@ -87,5 +87,23 @@ test('readNewEnquiries: dashboard-made enquiries only, newest first, with mirror
   assert.deepEqual(rows.map(r => [r[0], r[5], r[7]]), [
     ['PENDING-3', 'b@x.com', 'Not mirrored (temporary docket)'],
     ['ENQ-7', 'a@x.com', 'Mirrored 22-Nov-2026 11:30'],
+  ]);
+});
+
+test('ensureTenderRows: creates the missing SmartsheetTender rows for the allocation account holders only', async () => {
+  const db = await freshDb();
+  await db.query(`INSERT INTO enquiry (docket_no, enquiry_date, party_name, account_holder, enquiry_category) VALUES
+    ('ENQ-10', '2026-12-08', 'ACME', 'PUJA AGARWAL', 'Tender'), ('ENQ-11', NULL, 'BETA', ' SK TOUHID ALAM ', NULL),
+    ('ENQ-12', NULL, 'HAS ROW', 'PUJA AGARWAL', NULL), ('ENQ-13', NULL, 'OTHER', 'ANISH KUKREJA', NULL), ('ENQ-14', NULL, 'GONE', 'PUJA AGARWAL', NULL)`);
+  await db.query(`UPDATE enquiry SET deleted_at = now() WHERE docket_no = 'ENQ-14'`);
+  await db.query(`INSERT INTO "SmartsheetTender" (id, "updatedAt", "docketNumber", "allocatedTo") VALUES ('uuid-12', now(), 'ENQ-12', 'AKASH')`);
+  const holders = ['PUJA AGARWAL', 'SK TOUHID ALAM'];
+  assert.equal(await ensureTenderRows(db, holders), 2);
+  assert.equal(await ensureTenderRows(db, holders), 0);   // second run: nothing new
+  const rows = (await db.query(`SELECT "docketNumber", "partyName", "accountHolder", "tenderPurchase", "enquiryDate", "allocatedTo" FROM "SmartsheetTender" ORDER BY "docketNumber"`)).rows;
+  assert.deepEqual(rows, [
+    { docketNumber: 'ENQ-10', partyName: 'ACME', accountHolder: 'PUJA AGARWAL', tenderPurchase: 'Tender', enquiryDate: '2026-12-08', allocatedTo: null },
+    { docketNumber: 'ENQ-11', partyName: 'BETA', accountHolder: 'SK TOUHID ALAM', tenderPurchase: null, enquiryDate: null, allocatedTo: null },
+    { docketNumber: 'ENQ-12', partyName: null, accountHolder: null, tenderPurchase: null, enquiryDate: null, allocatedTo: 'AKASH' },
   ]);
 });

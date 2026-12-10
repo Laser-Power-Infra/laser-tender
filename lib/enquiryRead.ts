@@ -47,6 +47,28 @@ export async function readEnquiryTenders(db: Db): Promise<any[] | null> {
   }
 }
 
+/**
+ * The dashboard lists every enquiry, but "Allocated To" lives in SmartsheetTender. An enquiry with no SmartsheetTender row
+ * (mail-created, or synced into `enquiry` before the legacy sync saw it) shows as Unallocated, yet nothing could allocate it.
+ * Creates the missing rows for these account holders, with the same values the dashboard shows. Returns how many were created.
+ */
+export async function ensureTenderRows(db: Db, accountHolders: readonly string[]): Promise<number> {
+  try {
+    const { rows } = await db.query(`
+      INSERT INTO "SmartsheetTender" (id, "updatedAt", "docketNumber", "partyName", "accountHolder", "tenderPurchase", "enquiryDate")
+      SELECT gen_random_uuid()::text, now(), btrim(e.docket_no), ${txt("e.party_name")}, ${txt("e.account_holder")}, ${txt("e.enquiry_category")}, ${day("e.enquiry_date")}
+        FROM enquiry e
+       WHERE e.deleted_at IS NULL AND btrim(e.account_holder) = ANY($1)
+         AND NOT EXISTS (SELECT 1 FROM "SmartsheetTender" t WHERE t."docketNumber" = btrim(e.docket_no))
+      ON CONFLICT ("docketNumber") DO NOTHING
+      RETURNING 1`, [accountHolders]);
+    return rows.length;
+  } catch (e) {
+    if (isMissingTable(e)) return 0;
+    throw e;
+  }
+}
+
 export interface LabelValue { label: string; value: string }
 export interface EnquiryDetail { enquiry: LabelValue[]; items: LabelValue[][] }
 

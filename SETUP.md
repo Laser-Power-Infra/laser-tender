@@ -245,7 +245,8 @@ Separate from the nightly costing job above. Once a day, **ofelia** (the schedul
   as modified, so it stays quick. The ofelia timeout must allow for these 3 minutes too.
   By hand: `npm run sync:smartsheet -- --full`.
 - After the allocation the same run re-reads every Google Sheet in `sync/sheets.config.json`
-  (rates, BOM, ERP dumps, pre-approved GTP...). This adds a few minutes, so the timeout in the
+  (rates, BOM, ERP dumps, pre-approved GTP, every tab of the Car Maintenance sheet, then rebuilds
+  table `car` from its Full Car List). This adds a few minutes, so the timeout in the
   ofelia script must allow for it. A sheet that fails keeps yesterday's data and does **not**
   make the job fail: look at `"sheets"` in the response, `findstr "Google Sheets"` in the app
   log, or the `sync_log` table. The **Refresh Data** button does not run this part.

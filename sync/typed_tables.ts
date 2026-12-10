@@ -134,6 +134,32 @@ export function drumsPerTruckFromTab(rows: SnapRow[]): DrumsPerTruckRow[] {
   return [...out.values()];
 }
 
+// table column <- sheet header (Full Car List, CAR_MAINTENANCE). Kept as text: the date columns mix formats.
+const CAR_COLS: Record<string, string> = {
+  make_model: 'MAKE & MODEL', reg_date: 'REG. DATE', mfg_date: 'MFG DATE', owner: 'OWNER', engine_no: 'ENGINE NO', chassis_no: 'CHASSIS NO',
+  location: 'Location', used_by: 'USED BY', state_location: 'STATE LOCATION', purchase_date: 'DATE OF PURCHASE', vendor: 'VENDOR',
+  insurer: 'Policy Vendor/Comapny', policy_no: 'POLICY NO', insurance_expiry: 'INSURANCE EXPIRY DATE OF OWN DAMAGE', road_tax_upto: 'ROAD TAX PAID UPTO',
+  puc: 'PUC', remarks: 'REMARKS', vehicle_status: 'VEHICLE STATUS', all_docs_available: 'ALL DOCS AVAILABLE',
+};
+/** Full Car List -> car, one row per CAR NUMBER (spaces removed: "WB 24 BB 0618" = "WB24BB0618"). Blank numbers skipped; a repeated number keeps the last row. */
+export function carsFromTab(rows: SnapRow[]): Record<string, string | number | null>[] {
+  const out = new Map<string, Record<string, string | number | null>>();
+  for (const r of rows) {
+    const car_number = (r.data['CAR NUMBER'] ?? '').replace(/\s+/g, '').toUpperCase();
+    if (!car_number) continue;
+    out.set(car_number, { car_number, row_no: r.row_no, ...Object.fromEntries(Object.entries(CAR_COLS).map(([col, h]) => [col, txt(r.data[h])])) });
+  }
+  return [...out.values()];
+}
+
+/** Rebuild car from its snapshot. Apart from loadTypedTables so a missing car table (migration not deployed) cannot roll back the costing tables. */
+export async function loadCars(db: Db): Promise<number> {
+  const rows = carsFromTab(await snapshot(db, 'CAR_MAINTENANCE', 'Full Car List'));
+  if (!rows.length) return 0;
+  await inTransaction(db, async () => { await db.query('DELETE FROM car'); await insertRows(db, 'car', rows); });
+  return rows.length;
+}
+
 const snapshot = async (db: Db, sheetKey: string, tab: string): Promise<SnapRow[]> =>
   (await db.query('SELECT row_no, data FROM sheet_snapshot WHERE sheet_key=$1 AND tab_name=$2 ORDER BY row_no', [sheetKey, tab])).rows;
 

@@ -120,6 +120,7 @@ model SalesContract {
 enum Role {
   ADMIN
   USER
+  ASSET // sees the Asset pages (car maintenance); ADMIN sees them too
 }
 
 model User {
@@ -689,4 +690,85 @@ model EnquiryMail {
   @@index([status, first_seen_at(sort: Desc)], map: "enquiry_mail_status_idx")
   @@index([docket_no], map: "enquiry_mail_docket_idx")
   @@map("enquiry_mail")
+}
+
+// Full Car List tab of the CAR MAINTENANCE SHEET (sync/sheets.config.json key CAR_MAINTENANCE), rebuilt on every gsheets sync.
+// All text, as the sheet shows it: its date columns mix formats ("19-11-2026", "Apr-21", "LIFE TIME").
+model Car {
+  car_number         String  @id
+  row_no             Int
+  make_model         String?
+  reg_date           String?
+  mfg_date           String?
+  owner              String?
+  engine_no          String?
+  chassis_no         String?
+  location           String?
+  used_by            String?
+  state_location     String?
+  purchase_date      String?
+  vendor             String?
+  insurer            String?
+  policy_no          String?
+  insurance_expiry   String?
+  road_tax_upto      String?
+  puc                String?
+  remarks            String?
+  vehicle_status     String?
+  all_docs_available String?
+
+  @@map("car")
+}
+
+// Quotation price-move trigger (lib/priceMove.ts): one row per quotation, holding its current revision. A rise re-quotes in place
+// (rev + 1, new rate and validity, base = new price); first_quote_date stays, it starts the one-month life cycle.
+model PriceQuote {
+  id               Int       @id @default(autoincrement())
+  party_name       String
+  party_email      String
+  item             String
+  quantity         Decimal   @db.Decimal
+  unit             String?
+  al_qty_per_unit  Decimal   @db.Decimal
+  margin           Decimal?  @db.Decimal
+  price_basis      String
+  account_name     String
+  account_email    String
+  first_quote_date DateTime  @db.Date
+  rev              Int       @default(1)
+  quote_date       DateTime  @db.Date
+  validity_date    DateTime  @db.Date
+  quoted_rate      Decimal   @db.Decimal
+  quote_al         Decimal   @db.Decimal
+  base_al          Decimal   @db.Decimal
+  discount_offered Decimal   @default(0) @db.Decimal
+  fall_total       Decimal   @default(0) @db.Decimal
+  created_by       String?
+  created_at       DateTime  @default(now()) @db.Timestamptz(6)
+  updated_at       DateTime  @default(now()) @db.Timestamptz(6)
+  events           PriceQuoteEvent[]
+
+  @@map("price_quote")
+}
+
+// Every trigger that fired, with the mails sent (n8n message ids). mail_error: the withdrawal went but the new quotation mail did not.
+model PriceQuoteEvent {
+  id             Int        @id @default(autoincrement())
+  quote_id       Int
+  quote          PriceQuote @relation(fields: [quote_id], references: [id])
+  at             DateTime   @default(now()) @db.Timestamptz(6)
+  rev            Int
+  kind           String
+  base_al        Decimal    @db.Decimal
+  al_now         Decimal    @db.Decimal
+  move_pct       Decimal    @db.Decimal
+  rate_before    Decimal    @db.Decimal
+  new_rate       Decimal?   @db.Decimal
+  discount_now   Decimal?   @db.Decimal
+  discount_total Decimal    @db.Decimal
+  message_ids    String
+  mail_error     String?
+
+  @@index([quote_id])
+  @@map("price_quote_event")
 }

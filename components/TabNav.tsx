@@ -4,13 +4,14 @@ import { Suspense, useEffect, useState } from "react";
 import Link from "next/link";
 import { usePathname, useSearchParams } from "next/navigation";
 import { signOut, useSession } from "next-auth/react";
-import { GROUPS, GROUP_SUMMARY, PAGES, groupKey } from "@/lib/pages";
+import { GROUPS, GROUP_SUMMARY, PAGES, canSee, groupKey } from "@/lib/pages";
 import { getPageSummariesAction } from "@/actions/pageSummary";
 
 const tipId = (key: string) => `tip-${key.replace(/[^a-z0-9]+/gi, "-")}`;
 
 /** The page groups. `tab` is the ?tab= of a report page, or null while it is not known yet. `saved` holds Puja's edited hover summaries. */
-function Groups({ tab, saved }: { tab: string | null; saved: Record<string, string> }) {
+function Groups({ tab, saved, role }: { tab: string | null; saved: Record<string, string>; role?: string }) {
+  // role undefined: the open pages only; a role: only the role-restricted pages it may see (rendered outside Suspense, as they depend on the session)
   const pathname = usePathname();
   // /reports without ?tab= shows the first report (Item wise breakup)
   const here = pathname === "/reports" ? `/reports?tab=${tab ?? "items"}` : pathname === "/logistics" ? `/logistics?tab=${tab ?? "ready"}` : pathname;
@@ -19,7 +20,8 @@ function Groups({ tab, saved }: { tab: string | null; saved: Record<string, stri
   return (
     <>
       {GROUPS.map(group => {
-        const pages = PAGES.filter(p => p.group === group);
+        const pages = PAGES.filter(p => p.group === group && (role ? !!p.roles && canSee(p, role) : !p.roles));
+        if (!pages.length) return null;
         const active = pages.some(p => isCurrent(p.href));
         const about = saved[groupKey(group)] ?? GROUP_SUMMARY[group];
         // a group with one page is a plain link; the others open a menu on hover or keyboard focus
@@ -69,7 +71,9 @@ export function TabNav() {
     <nav className="tab-nav" aria-label="Main" style={{ position: "fixed", top: 0, left: 0, right: 0, zIndex: 100 }}>
       {/* Only the part that reads ?tab= sits in the Suspense boundary Next requires. The sign-in area must stay outside it:
           a suspended boundary hydrates late, after the session has loaded, and then no longer matches the server HTML. */}
-      <Suspense fallback={<Groups tab={null} saved={saved} />}><GroupsForUrl saved={saved} /></Suspense>
+      {/* the asset role sees only its own pages (proxy.ts also keeps it out of the others) */}
+      {session?.user.role !== "ASSET" && <Suspense fallback={<Groups tab={null} saved={saved} />}><GroupsForUrl saved={saved} /></Suspense>}
+      {session?.user.role && <Groups tab={null} saved={saved} role={session.user.role} />}
       <div className="ml-auto flex h-full items-center gap-1">
         {status === "authenticated" ? (
           <>

@@ -18,6 +18,7 @@ export const extractNumericDocket = (docketStr) => {
   return looseMatch ? looseMatch[1] : null;
 };
 
+// Paths below are on the costing network share, never in this project: the /*turbopackIgnore*/ comments stop the Next 16 build copying the whole project into the server output.
 const getNetworkRoot = () => {
   const envPath = (
     process.env.COSTING_FILE_NETWORK_PATH ||
@@ -92,8 +93,8 @@ const getCandidateRoots = (docket) => {
     const first = `${fromYear}-${suffixMatch[2]}`;
     const second = toYear + 1 <= 2099 ? `${toYear}-${pad2(toYear + 1 - 2000)}` : null;
     for (const yearFolder of [first, second].filter(Boolean)) {
-      const p = path.join(root, yearFolder);
-      if (fs.existsSync(p)) candidates.push(p);
+      const p = path.join(/*turbopackIgnore: true*/ root, yearFolder);
+      if (fs.existsSync(/*turbopackIgnore: true*/ p)) candidates.push(p);
     }
   }
   return { root, candidates };
@@ -140,7 +141,7 @@ export const findCostingFileRecursive = (docket) => {
 
   const root = getNetworkRoot();
   const absRoot = root.replace(/[\\/]+$/, "");
-  if (!fs.existsSync(root)) {
+  if (!fs.existsSync(/*turbopackIgnore: true*/ root)) {
     console.warn(`[CostingFileFinder] Network path not accessible: ${root}`);
     return null;
   }
@@ -190,7 +191,7 @@ export const readCostingFile = (storedPlaintext) => {
   if (!fullPath) return null;
 
   try {
-    const buffer = fs.readFileSync(fullPath);
+    const buffer = fs.readFileSync(/*turbopackIgnore: true*/ fullPath);
     const ext = path.extname(fullPath).toLowerCase();
     const mimeType =
       ext === ".xls"

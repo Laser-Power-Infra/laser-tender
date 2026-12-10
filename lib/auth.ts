@@ -3,12 +3,13 @@ import CredentialsProvider from "next-auth/providers/credentials";
 import GoogleProvider from "next-auth/providers/google";
 import { prisma } from "@/lib/prisma";
 import { verifyPassword } from "@/lib/password";
+import { SESSION_COOKIE, secureCookies } from "@/lib/authCookie";
 
 export interface SessionUser {
   id: string;
   email: string;
   name: string | null;
-  role: "ADMIN" | "USER";
+  role: "ADMIN" | "USER" | "ASSET";
 }
 
 declare module "next-auth" {
@@ -22,7 +23,6 @@ const googleEnabled = Boolean(process.env.AUTH_GOOGLE_ID && process.env.AUTH_GOO
 // cookie is silently dropped by the browser and every login bounces back to /signin.
 // Do not derive this from NODE_ENV or NEXTAUTH_URL; set AUTH_COOKIE_SECURE=true only
 // once the app is actually served over https.
-const secureCookies = process.env.AUTH_COOKIE_SECURE === "true";
 
 // Google sign-in is allowlist only: the email must already exist in User and be active.
 function findByEmail(email: string) {
@@ -35,7 +35,7 @@ export const authOptions: NextAuthOptions = {
   pages: { signIn: "/signin", error: "/signin" },
   cookies: {
     sessionToken: {
-      name: `${secureCookies ? "__Secure-" : ""}laser-tender.session-token`,
+      name: SESSION_COOKIE,
       options: { httpOnly: true, sameSite: "lax", path: "/", secure: secureCookies },
     },
   },

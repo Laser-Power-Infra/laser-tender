@@ -1,4 +1,5 @@
-import { prisma } from "@/lib/prisma";
+import { pool, prisma } from "@/lib/prisma";
+import { ensureTenderRows } from "@/lib/enquiryRead";
 
 export const TENDER_ALLOCATION_ASSIGNEES = ["PRITIKANA", "RITWICK", "TASHMITA", "AKASH"] as const;
 export const TENDER_ALLOCATION_ACCOUNT_HOLDERS = ["PUJA AGARWAL", "SK TOUHID ALAM"] as const;
@@ -54,10 +55,15 @@ function compareDocket(a: TenderAllocationRow, b: TenderAllocationRow): number {
     || a.id.localeCompare(b.id);
 }
 
+// Blank counts as unallocated, as on the dashboard.
+const UNALLOCATED = [{ allocatedTo: null }, { allocatedTo: "" }];
+
 export async function createTenderAllocationPlan(): Promise<TenderAllocationPlan> {
+  // The dashboard lists enquiries that may have no SmartsheetTender row yet: create those first, or they can never be allocated.
+  await ensureTenderRows(pool, TENDER_ALLOCATION_ACCOUNT_HOLDERS);
   const rows = await prisma.smartsheetTender.findMany({
     where: {
-      allocatedTo: null,
+      OR: UNALLOCATED,
       accountHolder: { in: [...TENDER_ALLOCATION_ACCOUNT_HOLDERS] },
     },
     select: { id: true, docketNumber: true, accountHolder: true, tenderPurchase: true, allocatedTo: true },
@@ -113,7 +119,7 @@ export async function applyTenderAllocationPlan(
         const changed = await tx.smartsheetTender.updateMany({
           where: {
             id: { in: batch.map((row) => row.id) },
-            allocatedTo: null,
+            OR: UNALLOCATED,
             accountHolder: { in: [...TENDER_ALLOCATION_ACCOUNT_HOLDERS] },
           },
           data: { allocatedTo: assignee, lastSyncedAt: new Date() },
@@ -129,7 +135,7 @@ export async function applyTenderAllocationPlan(
           const result = await tx.smartsheetTender.updateMany({
             where: {
               id: row.id,
-              allocatedTo: null,
+              OR: UNALLOCATED,
               accountHolder: { in: [...TENDER_ALLOCATION_ACCOUNT_HOLDERS] },
             },
             data: { allocatedTo: assignee, lastSyncedAt: new Date() },
