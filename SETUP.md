@@ -3,7 +3,7 @@
 This guide sets up the **scheduled nightly costing job** on the Windows server
 `192.168.1.190` (which hosts the codebase and the PostgreSQL DB).
 
-The job runs four steps, in order:
+The job runs four steps, in order: 
 
 1. **Google Sheet costing sync** — calls the app's `/api/costing/refresh` endpoint
    (the same logic as the "Costing from sheet" button, `refreshCostingData`). It reads
