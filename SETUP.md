@@ -270,7 +270,13 @@ signed-in user. Pages: `/signup`, `/signin`; **Sign out** is in the top bar.
   - `NEXTAUTH_SECRET` — a long random value that signs the login cookie. Generate one with
     `node -e "console.log(require('crypto').randomBytes(32).toString('base64url'))"`.
     Changing it signs everyone out.
-  - `NEXTAUTH_URL` — the address users open the app at, e.g. `http://<server>:4173`.
+  - `AUTH_TRUST_HOST=true` — NextAuth follows the address of each request, so
+    `http://<server>:4173` and the deployed domain both work from one process.
+    **Leave `NEXTAUTH_URL` unset**: when it is set, NextAuth ignores `AUTH_TRUST_HOST`.
+  - `AUTH_GOOGLE_ORIGIN` — the deployed https address, e.g. `https://tender.example.com`.
+    Google sign-in always runs there (Google does not accept a LAN address), so a Google
+    login ends up signed in on the domain, not on `:4173`. Password login works on both.
+  - Leave `AUTH_COOKIE_SECURE` unset while `:4173` is served over plain http.
 - **The first user to sign up becomes ADMIN**; everyone after that is USER. Create the
   admin account right after deploying. Roles are stored but nothing is restricted by role yet.
 - The scheduled jobs (`/api/scheduler/*`, `/api/costing/*`) do not use login; they keep

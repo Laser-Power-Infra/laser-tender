@@ -1,6 +1,6 @@
 import type { Metadata } from "next";
 import { AuthForm } from "@/components/AuthForm";
-import { isGoogleLoginEnabled } from "@/lib/auth";
+import { googleOrigin, isGoogleLoginEnabled } from "@/lib/auth";
 
 export const metadata: Metadata = { title: "Sign in" };
 
@@ -16,6 +16,7 @@ export default async function SignInPage({
       callbackUrl={typeof callbackUrl === "string" ? callbackUrl : undefined}
       authError={typeof error === "string" ? error : undefined}
       googleEnabled={isGoogleLoginEnabled}
+      googleOrigin={googleOrigin}
     />
   );
 }
