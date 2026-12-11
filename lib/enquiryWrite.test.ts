@@ -6,7 +6,8 @@ import { Db, loadColumns } from '../sync/lib.ts';
 import { schemaSql } from '../sync/env.ts';
 import { seed } from '../sync/seed.ts';
 import { REPORTS, reportRows } from './reports.ts';
-import { alPriceOn, bomAluminium, runPriceMove, type Mail } from './priceMove.ts';
+import { DEFAULT_RULES, alPriceOn, approveDraft, bomAluminium, rejectDraft, runPriceMove, type Mail } from './priceMove.ts';
+const AUTO = { ...DEFAULT_RULES, autoSend: true };
 import { addItem,createEnquiry, formFields, getForEdit, listItems, picklistOptions, updateEnquiry, updateItem } from './enquiryWrite.ts';
 
 // One PGlite for the whole file, schema reset per test (see sync/sync.test.ts).
@@ -169,25 +170,25 @@ test('price-move run: mails then re-bases once; failed first mail changes nothin
   const ok = async (m: Mail) => { sent.push(m); return `msg${sent.length}`; };
 
   // first mail fails: nothing moves, retried next run
-  const r0 = await runPriceMove(db, '2026-12-05', { price: 260, date: '2026-12-05' }, async () => { throw new Error('n8n down'); });
+  const r0 = await runPriceMove(db, '2026-12-05', { price: 260, date: '2026-12-05' }, async () => { throw new Error('n8n down'); }, AUTO);
   assert.deepEqual([r0.checked, r0.rises, r0.errors.length], [1, 0, 1]);
   assert.equal((await db.query('SELECT count(*)::int AS n FROM price_quote_event')).rows[0].n, 0);
 
-  const r1 = await runPriceMove(db, '2026-12-05', { price: 260, date: '2026-12-05' }, ok);
+  const r1 = await runPriceMove(db, '2026-12-05', { price: 260, date: '2026-12-05' }, ok, AUTO);
   assert.deepEqual([r1.rises, r1.errors], [1, []]);
   assert.deepEqual(sent.map(m => m.to), ['p@example.com', 'p@example.com']);
   const row = (await db.query('SELECT rev, quoted_rate::float8 AS r, base_al::float8 AS b, quote_date::text AS d, validity_date::text AS v, first_quote_date::text AS f FROM price_quote WHERE id = $1', [id])).rows[0];
   assert.deepEqual(row, { rev: 2, r: 1010, b: 260, d: '2026-12-05', v: '2026-12-20', f: '2026-12-01' });
 
   // same price again: nothing sent
-  await runPriceMove(db, '2026-12-06', { price: 260, date: '2026-12-06' }, ok);
+  await runPriceMove(db, '2026-12-06', { price: 260, date: '2026-12-06' }, ok, AUTO);
   assert.equal(sent.length, 2);
 
   // fall, then a rise whose second mail fails: state moves, mail_error kept
-  const r2 = await runPriceMove(db, '2026-12-07', { price: 250, date: '2026-12-07' }, ok);
+  const r2 = await runPriceMove(db, '2026-12-07', { price: 250, date: '2026-12-07' }, ok, AUTO);
   assert.equal(r2.falls, 1);
   let calls = 0;
-  const r3 = await runPriceMove(db, '2026-12-08', { price: 260, date: '2026-12-08' }, async (m) => { if (++calls === 2) throw new Error('quota'); return ok(m); });
+  const r3 = await runPriceMove(db, '2026-12-08', { price: 260, date: '2026-12-08' }, async (m) => { if (++calls === 2) throw new Error('quota'); return ok(m); }, AUTO);
   assert.deepEqual([r3.rises, r3.errors.length], [1, 1]);
   const ev = (await db.query('SELECT kind, discount_total::float8 AS t, mail_error FROM price_quote_event ORDER BY id')).rows;
   assert.deepEqual(ev.map(e => [e.kind, e.t, !!e.mail_error]), [['RISE', 0, false], ['FALL', 2, false], ['RISE', 2, true]]);
@@ -202,7 +203,7 @@ test('price-move: ERP contract closes the quotation; BOM aluminium and base pric
     '2026-12-01', '2026-12-01', '2026-12-16', 1000, 250, 250)`);
   await db.query(`INSERT INTO sheet_snapshot (sheet_key, tab_name, row_no, data) VALUES ('TENDER_DUMP', 'CONT DUMP', 1, '{"CONTRACT_NO":"S126Y-9","QUOTATION_NO":" lq26y-00007 "}')`);
   let mails = 0;
-  const r = await runPriceMove(db, '2026-12-05', { price: 300, date: '2026-12-05' }, async () => `m${++mails}`);
+  const r = await runPriceMove(db, '2026-12-05', { price: 300, date: '2026-12-05' }, async () => `m${++mails}`, AUTO);
   assert.deepEqual([r.closed, r.checked, mails], [1, 0, 0]);
   assert.equal((await db.query('SELECT closed_reason FROM price_quote')).rows[0].closed_reason, 'ERP contract S126Y-9');
 
@@ -212,4 +213,46 @@ test('price-move: ERP contract closes the quotation; BOM aluminium and base pric
   await db.query(`INSERT INTO rm_rate (rate_date, rm_name, rate, source_tab) VALUES ('2026-12-07', 'Alumimium', 321, 'DAILY RM RATES'), ('2026-12-09', 'Alumimium', 315, 'DAILY RM RATES')`);
   assert.deepEqual(await alPriceOn(db, '2026-12-08'), { price: 321, date: '2026-12-07' });
   assert.equal(await alPriceOn(db, '2026-12-01'), null);
+});
+
+test('price-move drafts: nothing sent or re-based until approved; pending draft skipped; rejected move not re-drafted', async () => {
+  const db = await freshDb();
+  const id = (await db.query(`INSERT INTO price_quote (party_name, party_email, item, quantity, al_qty_per_unit, price_basis, account_name, account_email,
+    first_quote_date, quote_date, validity_date, quoted_rate, quote_al, base_al) VALUES ('P', 'p@example.com', 'AB cable', 10, 1, 'FIRM', 'S', 's@example.com',
+    '2026-12-01', '2026-12-01', '2026-12-16', 1000, 250, 250) RETURNING id`)).rows[0].id as number;
+  const sent: Mail[] = [];
+  const ok = async (m: Mail) => { sent.push(m); return `msg${sent.length}`; };
+  const quote = async () => (await db.query('SELECT rev, quoted_rate::float8 AS r, base_al::float8 AS b FROM price_quote WHERE id = $1', [id])).rows[0];
+  const draftId = async () => (await db.query("SELECT id FROM price_quote_event WHERE status = 'DRAFT'")).rows[0]?.id as number | undefined;
+
+  // default rules (from app_setting, none set): draft only
+  const r1 = await runPriceMove(db, '2026-12-05', { price: 260, date: '2026-12-05' }, ok);
+  assert.deepEqual([r1.drafts, r1.rises, sent.length], [1, 0, 0]);
+  assert.deepEqual(await quote(), { rev: 1, r: 1000, b: 250 });
+  // pending draft: skipped, not drafted twice
+  const r2 = await runPriceMove(db, '2026-12-06', { price: 270, date: '2026-12-06' }, ok);
+  assert.deepEqual([r2.checked, r2.drafts], [0, 0]);
+
+  // reject: no mail; same price next day is not re-drafted; a further trigger move is
+  await rejectDraft(db, (await draftId())!, 'puja@example.com');
+  await assert.rejects(rejectDraft(db, 999, 'x'));
+  assert.equal((await runPriceMove(db, '2026-12-06', { price: 262, date: '2026-12-06' }, ok)).drafts, 0);
+  assert.equal((await runPriceMove(db, '2026-12-07', { price: 266, date: '2026-12-07' }, ok)).drafts, 1);
+
+  // approve: sends the drafted mails as they are, then re-bases; approver logged
+  assert.equal(await approveDraft(db, (await draftId())!, 'puja@example.com', '2026-12-08', ok), null);
+  assert.deepEqual([sent.length, sent[0].to], [2, 'p@example.com']);
+  assert.deepEqual(await quote(), { rev: 2, r: 1016, b: 266 });
+  const ev = (await db.query("SELECT status, approved_by, message_ids FROM price_quote_event ORDER BY id")).rows;
+  assert.deepEqual(ev, [{ status: 'REJECTED', approved_by: 'puja@example.com', message_ids: '' }, { status: 'SENT', approved_by: 'puja@example.com', message_ids: 'msg1,msg2' }]);
+  await assert.rejects(approveDraft(db, 2, 'puja@example.com', '2026-12-08', ok), /no longer waiting/);
+
+  // failed first mail on approval: stays a draft, nothing re-based
+  await runPriceMove(db, '2026-12-08', { price: 280, date: '2026-12-08' }, ok);
+  await assert.rejects(approveDraft(db, (await draftId())!, 'puja@example.com', '2026-12-08', async () => { throw new Error('n8n down'); }));
+  // past validity: refused, nothing sent
+  await assert.rejects(approveDraft(db, (await draftId())!, 'puja@example.com', '2027-01-30', ok), /past its validity/);
+  assert.equal(sent.length, 2);
+  assert.ok(await draftId());
+  assert.equal((await quote()).rev, 2);
 });

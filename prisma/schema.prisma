@@ -759,7 +759,7 @@ model PriceQuote {
   @@map("price_quote")
 }
 
-// Every trigger that fired, with the mails sent (n8n message ids). mail_error: the withdrawal went but the new quotation mail did not.
+// Every trigger that fired: a draft for approval, or the mails sent (n8n message ids). mail_error: the withdrawal went but the new quotation mail did not.
 model PriceQuoteEvent {
   id             Int        @id @default(autoincrement())
   quote_id       Int
@@ -776,6 +776,11 @@ model PriceQuoteEvent {
   discount_total Decimal    @db.Decimal
   message_ids    String
   mail_error     String?
+  status         String     @default("SENT") // DRAFT (waits for approval), SENT, REJECTED
+  mails          Json?      // the drafted mails, sent as they are on approval
+  decision       Json?      // what approval applies to the quotation
+  approved_by    String?    // approver's email, or "auto" when auto-send is on
+  approved_at    DateTime?  @db.Timestamptz(6)
 
   @@index([quote_id])
   @@map("price_quote_event")

@@ -8,7 +8,7 @@ export const NO_CONSUMPTION = "consumption not available - ask Soumitra Dey / So
 export const DRAFT_BANNER = "DRAFT for Touhid's review — profit, TTR, special VA and freight are NOT verified against his sheets";
 
 // NON CHAIN BOM RM names equal the DAILY MKT CP column names except for case / repeated spaces.
-const RATE_TAB = "DAILY MKT CP";
+export const RATE_TAB = "DAILY MKT CP";
 const norm = (s: string) => s.replace(/\s+/g, " ").trim().toLowerCase();
 const num = (v: unknown) => (v == null ? null : Number(v));
 

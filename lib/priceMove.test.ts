@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { addMonth, calculation, decide, latestPrice, mailsFor, markupFactor, sheetId, type Quote } from './priceMove.ts';
+import { DEFAULT_RULES, calculation, decide, lifeCycleEnd, latestPrice, mailsFor, markupFactor, mixMove, sheetId, type Quote } from './priceMove.ts';
 
 const q = (over: Partial<Quote> = {}): Quote => ({
   id: 7, quotation_no: 'LQ26Y-00123', docket_no: 'ENQ-22360', erp_code: 'FA1100094', bom_id: 'U1-C0003-3626', party_name: 'WBSEDCL', party_email: 'buyer@example.com', item: 'AB cable 3x95', quantity: 10, unit: 'km',
@@ -10,8 +10,9 @@ const q = (over: Partial<Quote> = {}): Quote => ({
 });
 
 test('month end and sheet link', () => {
-  assert.equal(addMonth('2026-12-01'), '2027-01-01');
-  assert.equal(addMonth('2027-01-31'), '2027-02-28');
+  assert.equal(lifeCycleEnd({ first_quote_date: '2026-12-01' }), '2027-01-01');
+  assert.equal(lifeCycleEnd({ first_quote_date: '2027-01-31' }), '2027-02-28');
+  assert.equal(lifeCycleEnd({ first_quote_date: '2026-12-01' }, 2), '2027-02-01');
   assert.equal(sheetId('https://docs.google.com/spreadsheets/d/1qATwj8rCRpyzpto_-ErKEbjKrEVEfAp0DLGJE7K47Go/edit#gid=0'), '1qATwj8rCRpyzpto_-ErKEbjKrEVEfAp0DLGJE7K47Go');
   assert.equal(sheetId('not a link'), null);
 });
@@ -80,4 +81,24 @@ test('not covered: variable, past validity, past one month from the first quotat
   const requoted = q({ rev: 3, quote_date: '2026-12-28', validity_date: '2027-01-12' });
   assert.equal(decide(requoted, 300, '2027-01-01').kind, 'RISE');
   assert.equal(decide(requoted, 300, '2027-01-02').kind, 'NONE');
+});
+
+test('settings: trigger, discount share and life cycle change the rules; always-CC and GST extra in the mails', () => {
+  const r = { ...DEFAULT_RULES, trigger: 0.05, discountShare: 0.5, lifeMonths: 2, cc: 'pritikana@example.com' };
+  assert.equal(decide(q(), 260, '2026-12-05', r).kind, 'NONE');               // +4% < 5%
+  assert.match((decide(q(), 260, '2026-12-05', r) as { reason: string }).reason, /less than 5%/);
+  const f = decide(q({ base_al: 1000, quote_al: 1000 }), 900, '2026-12-05', r);
+  assert.equal(f.kind === 'FALL' && f.discountNow, 50);
+  assert.equal(decide(q({ validity_date: '2027-03-01' }), 300, '2027-01-15').kind, 'NONE');   // one month over
+  assert.equal(decide(q({ validity_date: '2027-03-01' }), 300, '2027-01-15', r).kind, 'RISE'); // two months: still on
+  const m = mailsFor(q(), decide(q(), 260, '2026-12-05'), '2026-12-05', 'pritikana@example.com');
+  assert.equal(m[0].cc, 'sales1@example.com, pritikana@example.com');
+  assert.match(m[1].body, /\(firm price\), GST extra/);
+});
+
+test('RM mix: weighted over lines with both rates', () => {
+  const lines = [{ rm_name: 'Al', kg: 10, then: 100, now: 110 }, { rm_name: 'XLPE', kg: 10, then: 100, now: 90 }, { rm_name: 'Steel', kg: 5, then: null, now: 50 }];
+  assert.equal(mixMove(lines), 0);
+  assert.equal(Math.round(mixMove(lines.slice(0, 1))! * 100), 10);
+  assert.equal(mixMove([lines[2]]), null);
 });
