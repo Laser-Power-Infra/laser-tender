@@ -3,6 +3,9 @@ import React, { useState, useMemo, useEffect } from "react";
 import { useSmartsheetTenders } from "@/hooks/useSmartsheetTenders";
 import { SmartsheetTender } from "@/types/smartsheetTender";
 import TenderDetailSheet from "@/components/TenderDetailSheet";
+import { useRouter } from "next/navigation";
+import { useSession } from "next-auth/react";
+import { runDraftCosting } from "@/actions/costing";
 import { ColumnFilter } from "@/components/ColumnFilter";
 import { MultiSelectDropdown } from "@/components/MultiSelectDropdown";
 import {
@@ -220,6 +223,17 @@ const TenderDashboardPage: React.FC = () => {
   const [syncing, setSyncing] = useState(false);
 
   const [sheetOpen, setSheetOpen] = useState(false);
+
+  // Draft costing button (admin only): docket -> "running" or the error text
+  const router = useRouter();
+  const isAdmin = useSession().data?.user.role === "ADMIN";
+  const [costingState, setCostingState] = useState<Record<string, string>>({});
+  const handleDraftCosting = async (docket: string) => {
+    setCostingState(s => ({ ...s, [docket]: "running" }));
+    const res = await runDraftCosting(docket);
+    if (res.success) router.push(`/costing/${encodeURIComponent(docket)}`);
+    setCostingState(s => ({ ...s, [docket]: res.success ? "" : res.error ?? "Draft costing failed" }));
+  };
   const [selectedTender, setSelectedTender] = useState<SmartsheetTender | null>(null);
 
   // Column width states for manual expansion/resize
@@ -2009,9 +2023,22 @@ const TenderDashboardPage: React.FC = () => {
                                 >
                                   📎 Costing
                                 </a>
-                              ) : (
+                              ) : !isAdmin && (
                                 <span className="smartsheet-null-cell">—</span>
                               )}
+                              {isAdmin && row.docketNumber && (() => {
+                                const docket = row.docketNumber;
+                                const st = costingState[docket] ?? "";
+                                return (
+                                  <div style={{ marginTop: 4 }}>
+                                    <button type="button" onClick={() => handleDraftCosting(docket)} disabled={st === "running"}
+                                      style={{ padding: "4px 8px", background: "#fff4e5", color: "#b45309", border: "1px solid #fcd9a8", borderRadius: "4px", fontSize: "11px", fontWeight: 600, cursor: "pointer" }}>
+                                      {st === "running" ? "Generating..." : "⚙ Draft costing"}
+                                    </button>
+                                    {st && st !== "running" && <div role="alert" style={{ color: "#c62828", fontSize: 11, marginTop: 2, whiteSpace: "normal" }}>{st}</div>}
+                                  </div>
+                                );
+                              })()}
                             </td>
                             {/* Price Basis */}
                             <td style={{ textAlign: "center" }}>

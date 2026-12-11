@@ -312,7 +312,6 @@ export default function TenderDetailSheet({
 
           {detail && detail.enquiry.length > 0 && docket && (
             <div className="tender-detail-section" style={{ display: "flex", gap: 16 }}>
-              <a href={`/costing/${encodeURIComponent(docket)}`} style={{ color: "#1a73e8", textDecoration: "underline", fontWeight: 600 }}>Draft costing</a>
               <a href={`/enquiries/${encodeURIComponent(docket)}/edit`} style={{ color: "#1a73e8", textDecoration: "underline", fontWeight: 600 }}>Edit enquiry / items</a>
             </div>
           )}

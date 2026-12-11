@@ -9,6 +9,7 @@ const message = (err: unknown) => (err instanceof Error ? err.message : "An unex
 export async function runDraftCosting(docketNo: string): Promise<{ success: boolean; result?: DraftResult; error?: string }> {
   try {
     const user = await requireUser();
+    if (user.role !== "ADMIN") throw new Error("Only an admin can run a draft costing");
     const client = await pool.connect();          // one connection: the run is written in a single transaction
     try {
       // en-CA = YYYY-MM-DD in the server's local time zone
