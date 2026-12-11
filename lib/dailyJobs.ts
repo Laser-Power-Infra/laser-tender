@@ -1,4 +1,5 @@
 import { syncSmartsheetToDb } from "@/lib/smartsheet-sync";
+import { recostUnsent } from "./costingRun";
 import { pool } from "@/lib/prisma";
 import { runGsheetsSync } from "@/sync/gsheets_sync";
 import { runSupplyHistorySync } from "@/sync/supply_history_sync";
@@ -33,6 +34,7 @@ export interface DailyJobsResult {
   sheets?: { status: "ok" | "partial" | "failed"; tabs?: number; failed?: string[]; reason?: string };
   supply?: { status: "ok" | "failed"; rows?: number; certificates?: number; reason?: string };
   logistics?: { status: "ok" | "partial" | "failed"; tables?: number; failed?: string[]; reason?: string };
+  recost?: { status: "ok" | "partial" | "failed"; checked?: number; revised?: string[]; failed?: string[]; reason?: string };
   durationMs: number;
 }
 
@@ -182,6 +184,22 @@ export async function runDailyRefreshAndAllocate(
       const message = err instanceof Error ? err.message : String(err);
       result.logistics = { status: "failed", reason: message };
       console.error("[DailyJobs] Logistics sync failed:", message);
+    }
+
+    // Unsent offers (Quotation No. blank) recosted at today's DAILY RM RATES, as drafts (Puja, item 5). After the sheets: fresh rates. Never part of `success`.
+    try {
+      const client = await pool.connect();   // one connection: each run uses BEGIN/COMMIT
+      try {
+        const r = await recostUnsent(client, new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" }));
+        result.recost = { status: r.failed.length ? "partial" : "ok", checked: r.checked, revised: r.revised, failed: r.failed };
+        console[r.failed.length ? "warn" : "log"](`[DailyJobs] Recost unsent offers: ${r.checked} checked, ${r.revised.length} revised, ${r.unchanged} unchanged${r.failed.length ? `, FAILED: ${r.failed.join("; ")}` : ""}`);
+      } finally {
+        client.release();
+      }
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      result.recost = { status: "failed", reason: message };
+      console.error("[DailyJobs] Recost of unsent offers failed:", message);
     }
 
     result.success = refreshed && !allocationFailed;

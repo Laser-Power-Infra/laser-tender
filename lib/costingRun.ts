@@ -257,3 +257,29 @@ export async function readCostingRuns(db: Db, by: "docket_no" | "id", value: str
   }
   return runs;
 }
+
+export const RECOST_ACTOR = "Claude (draft) - daily recost";
+
+/** Puja, 10 Dec 2026 (item 5): an offer not sent yet (Quotation No. blank) is recosted at the current DAILY RM RATES, as a draft.
+ *  Dockets whose latest run is FIRM (a PV offer keeps its base-date rates); sent offers are never touched.
+ *  A new revision is kept only when an item's price changed. Pass one connection (draftCosting uses BEGIN/COMMIT). */
+export async function recostUnsent(db: Db, today: string): Promise<{ checked: number; revised: string[]; unchanged: number; failed: string[] }> {
+  const latest = (await db.query(
+    `SELECT * FROM (SELECT DISTINCT ON (r.docket_no) r.docket_no, r.id, r.rm_rate_policy FROM costing_run r ORDER BY r.docket_no, r.revision DESC) l
+      WHERE l.rm_rate_policy = 'FIRM'
+        AND EXISTS (SELECT 1 FROM enquiry e WHERE e.docket_no = l.docket_no AND btrim(coalesce(e.quotation_no, '')) = '')`)).rows as { docket_no: string; id: string }[];
+  const prices = async (runId: string | number) => JSON.stringify((await db.query(
+    "SELECT it_code, ex_works::text, price_incl_gst::text FROM item_costing WHERE run_id = $1 ORDER BY it_code", [runId])).rows);
+  const out = { checked: latest.length, revised: [] as string[], unchanged: 0, failed: [] as string[] };
+  for (const l of latest) {
+    try {
+      const before = await prices(l.id);
+      const res = await draftCosting(db, l.docket_no, RECOST_ACTOR, today);
+      if (await prices(res.runId) === before) { await db.query("DELETE FROM costing_run WHERE id = $1", [res.runId]); out.unchanged++; }
+      else out.revised.push(`${l.docket_no} rev ${res.revision}`);
+    } catch (err) {
+      out.failed.push(`${l.docket_no}: ${err instanceof Error ? err.message : String(err)}`);
+    }
+  }
+  return out;
+}

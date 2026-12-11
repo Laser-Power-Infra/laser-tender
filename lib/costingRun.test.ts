@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { PGlite } from '@electric-sql/pglite';
 import type { Db } from '../sync/lib.ts';
 import { schemaSql } from '../sync/env.ts';
-import { draftCosting, readCostingRuns, saveTypedInputs, NO_CONSUMPTION } from './costingRun.ts';
+import { draftCosting, readCostingRuns, recostUnsent, saveTypedInputs, NO_CONSUMPTION } from './costingRun.ts';
 
 // One PGlite for the whole file, schema reset per test (several instances crash V8 here).
 let pglite: PGlite | undefined;
@@ -145,4 +145,27 @@ test("no typed weights: layers come from the Circulars price list (duplicate col
   await draftCosting(db, 'ENQ-9', 'a@x', '2026-12-09');
   [it] = (await readCostingRuns(db, 'docket_no', 'ENQ-9'))[0].items;
   assert.deepEqual(it.rm.map(r => [r.rm_name, Number(r.consumption), r.consumption_source]), [['Alumimium Alloy', 400, 'TYPED_LAYERS']]);
+});
+
+test('daily recost: unsent FIRM offers get a new revision only when a price moved; sent and PV offers are left alone', async () => {
+  const db = await freshDb();
+  await db.query(`INSERT INTO enquiry (docket_no, quotation_no) VALUES ('ENQ-S', 'LQ26Y-1'), ('ENQ-P', NULL)`);
+  await db.query(`INSERT INTO enquiry_item (docket_no, propose_erp_item, qty, unit, gst_pct, mfg_pct, prof_pct, intt_pct, insp_pct, ttr_charges_pct, firm_pct) VALUES
+    ('ENQ-S', 'X@FA2900035', 1, 'KMS', 0.18, 0.1, 0, 0, 0, 0, 0)`);
+  await db.query(`INSERT INTO sheet_snapshot (sheet_key, tab_name, row_no, data) VALUES ('CIRCULARS', 'price list', 2, '{"Item Code":"FA2900035","LT-XLPE":"100"}')`);
+  await db.query(`INSERT INTO rm_rate (rate_date, rm_name, rate, source_tab) VALUES ('2026-12-01', 'LT-XLPE', 100, 'DAILY RM RATES')`);
+  await draftCosting(db, 'ENQ-1', 'a@x', '2026-12-01');                       // unsent (quotation_no NULL), FIRM
+  await draftCosting(db, 'ENQ-S', 'a@x', '2026-12-01');                       // sent
+  await db.query(`INSERT INTO costing_run (docket_no, revision, status, rm_rate_policy) VALUES ('ENQ-P', 1, 'DRAFT', 'PV')`);   // PV
+  const runs = async () => (await db.query(`SELECT docket_no, max(revision)::int AS rev FROM costing_run GROUP BY 1 ORDER BY 1`)).rows;
+
+  let r = await recostUnsent(db, '2026-12-01');                               // same day, same rates: nothing new kept
+  assert.deepEqual([r.checked, r.revised, r.unchanged, r.failed], [1, [], 1, []]);
+  assert.deepEqual(await runs(), [{ docket_no: 'ENQ-1', rev: 1 }, { docket_no: 'ENQ-P', rev: 1 }, { docket_no: 'ENQ-S', rev: 1 }]);
+
+  await db.query(`INSERT INTO rm_rate (rate_date, rm_name, rate, rate_unit, source_tab) VALUES ('2026-12-05', 'Aluminium Wire Rod', 400, 'KG', 'DAILY MKT CP'), ('2026-12-05', 'XLPE CCV-TR', 150, NULL, 'DAILY MKT CP')`);
+  r = await recostUnsent(db, '2026-12-05');                                   // ENQ-1's rates moved: rev 2, by the recost
+  assert.deepEqual(r.revised, ['ENQ-1 rev 2']);
+  assert.deepEqual(await runs(), [{ docket_no: 'ENQ-1', rev: 2 }, { docket_no: 'ENQ-P', rev: 1 }, { docket_no: 'ENQ-S', rev: 1 }]);
+  assert.equal((await db.query(`SELECT created_by FROM costing_run WHERE docket_no = 'ENQ-1' AND revision = 2`)).rows[0].created_by, 'Claude (draft) - daily recost');
 });
