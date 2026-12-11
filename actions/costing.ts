@@ -2,6 +2,7 @@
 
 import { pool } from "@/lib/prisma";
 import { requireUser } from "@/lib/auth";
+import { DEFAULT_BANDS, readBands, saveBands, type Bands } from "@/lib/profitBand";
 import { priceListLayers, DESIGN_RATE_TAB, draftCosting, readCostingRuns, readTypedInputs, saveTypedInputs, type CostingRunView, type DraftResult, type TypedInputs } from "@/lib/costingRun";
 
 const message = (err: unknown) => (err instanceof Error ? err.message : "An unexpected server error occurred.");
@@ -71,6 +72,21 @@ export async function saveCostingInputs(itemId: string, v: Omit<TypedInputs, "up
   } catch (err) {
     if ((err as { code?: string })?.code === "42P01") return { success: false, error: "Not available yet: migration 20261213090000_costing_item_input is not applied in this database." };
     console.error("[CostingInputs] Error:", err);
+    return { success: false, error: message(err) };
+  }
+}
+
+export async function getProfitBands(): Promise<Bands> {
+  try { return await readBands(pool); } catch { return DEFAULT_BANDS; }
+}
+
+export async function saveProfitBands(greenPct: number, amberPct: number): Promise<{ success: boolean; error?: string }> {
+  try {
+    const user = await requireUser();
+    if (user.role !== "ADMIN") throw new Error("Only an admin can change the profit limits");
+    await saveBands(pool, greenPct, amberPct);
+    return { success: true };
+  } catch (err) {
     return { success: false, error: message(err) };
   }
 }
