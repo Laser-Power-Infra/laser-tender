@@ -57,7 +57,7 @@ test('draft run: BOM item gets rm_detail with source + formula, item without BOM
   for (const re of [/XLPE CCV-TR: no rate/, /RM cost incomplete/, /Special VA % 0.02 NOT applied: no DVG approval/, /markup chain as the costing template/, /FLAG: blank % taken as 0: ttr, extra - enter them under Costing inputs/, /Q10.*freight 25000 NOT applied/, /drum cost per unit = 0: item FA1300213 not in STD DRUM MAP/, /delivery location not recorded: freight not costed - hold the offer/])
     assert.match(w, re);
 
-  assert.deepEqual([b.it_code, b.bom_match_note, b.rm.length], ['IT002', 'no ACTUAL NON CHAIN BOM ID and no layer weights under Costing inputs', 0]);
+  assert.deepEqual([b.it_code, b.bom_match_note, b.rm.length], ['IT002', 'no ACTUAL NON CHAIN BOM ID, no costing sheet of this item and no layer weights under Costing inputs', 0]);
   assert.deepEqual([b.rm_cost, b.ex_works, b.price_ex_gst, b.price_incl_gst], [null, null, null, null]);
   assert.deepEqual(b.warnings, [NO_CONSUMPTION]);
   assert.ok(res.warnings.includes(`IT002: ${NO_CONSUMPTION}`));
@@ -118,7 +118,43 @@ test("typed layer weights + % reproduce Touhid's Costing_22401 (EXW 159,720 / in
   assert.equal(it.bom_id, null);
   assert.equal(it.rm[0].consumption_source, 'TYPED_LAYERS');
   const w = it.warnings.join('\n');
-  for (const re of [/rates from DAILY RM RATES/, /layer weights \(kg\/km\) typed under Costing inputs by admin@x/, /drum cost\/km 4313 typed/, /override the item list\): .*intt/])
+  for (const re of [/rates from DAILY RM RATES/, /layer weights \(kg\/km\) from Costing inputs \(typed by admin@x\)/, /drum cost\/km 4313 typed/, /override the item list\): .*intt/])
     assert.match(w, re);
   assert.doesNotMatch(w, /FLAG: blank/);
+});
+
+test("no typed weights: layers, drum and % come from Touhid's uploaded costing sheet (same docket first)", async () => {
+  const XLSX = await import('xlsx');
+  const ws: Record<string, unknown> = {
+    C2: { t: 's', v: 'ITEM CODE' }, M2: { t: 's', v: 'TOTAL PRICE OF FULL QTY (INCLUDING FRIGHT & GST)' },
+    N2: { t: 's', v: 'Alumimium ALLOY' }, O2: { t: 's', v: 'AL-59' }, P2: { t: 's', v: 'HT-XLPE' },
+    Q1: { t: 's', v: 'DRUM COST PER KM' }, R1: { t: 's', v: 'TOTAL RM COST' }, S2: { t: 's', v: 'MFG%' }, T2: { t: 's', v: 'Intt %' }, U2: { t: 's', v: 'insp%' },
+    N3: { t: 'n', v: 320.28, f: '=O3' }, O3: { t: 'n', v: 320.28 }, P3: { t: 'n', v: 171 },
+    C4: { t: 's', v: 'FA2900004' }, N4: { t: 'n', v: 273 }, P4: { t: 'n', v: 58 }, Q4: { t: 'n', v: 4313 }, R4: { t: 'n', v: 273 * 320.28 + 58 * 171 + 4313 },
+    S4: { t: 'n', v: 0.15 }, T4: { t: 'n', v: 0.02 }, U4: { t: 'n', v: 0.005 }, '!ref': 'A1:U4' };
+  const wb = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(wb, ws as import('xlsx').WorkSheet, 'AUTO CALCULATION SHEET (2)');
+  const file = XLSX.write(wb, { type: 'array', bookType: 'xlsx' }) as ArrayBuffer;
+  const asked: string[] = [];
+  const download = async (id: string) => { asked.push(id); return file; };
+
+  for (const [docket, own] of [['ENQ-22401-25-26', true], ['ENQ-22500-25-26', false]] as const) {
+    const db = await freshDb();
+    await db.query(`INSERT INTO enquiry (docket_no) VALUES ('ENQ-22401-25-26'), ('ENQ-22500-25-26')`);
+    for (const d of ['ENQ-22401-25-26', 'ENQ-22500-25-26'])
+      await db.query(`INSERT INTO enquiry_item (docket_no, propose_erp_item, qty, unit, gst_pct, mfg_pct) VALUES ($1, 'COVERED CONDUCTOR@FA2900004', 50, 'KMS', 0.18, 0.15)`, [d]);
+    await db.query(`INSERT INTO sheet_snapshot (sheet_key, tab_name, row_no, data) VALUES ('COST_UPLOAD', 'Cost', 5, '{"ENQ Docket No":"ENQ-22401-25-26","Upload Costing Sheet":"https://drive.google.com/open?id=FILE22401"}')`);
+    await db.query(`INSERT INTO rm_rate (rate_date, rm_name, rate, source_tab) VALUES ('2026-12-09', 'AL-59', 320.28, 'DAILY RM RATES'), ('2026-12-09', 'HT-XLPE', 171, 'DAILY RM RATES')`);
+    await draftCosting(db, docket, 'a@x', '2026-12-09', { download });
+    const [it] = (await readCostingRuns(db, 'docket_no', docket))[0].items;
+    assert.deepEqual(it.rm.map(r => [r.rm_name, Number(r.consumption), r.consumption_source]), [['AL-59', 273, 'TOUHID_SHEET'], ['HT-XLPE', 58, 'TOUHID_SHEET']]);
+    assert.equal(Number(it.drum_cost), 4313);
+    const w = it.warnings.join('\n');
+    assert.match(w, /layer weights and drum from Touhid's costing sheet of ENQ-22401-25-26/);
+    // own docket: Intt 2% + Insp 0.5% from the sheet; another docket: only the item list (MFG 15%), flagged
+    const first = (273 * 320.28 + 58 * 171 + 4313) * 1.15;
+    assert.equal(Number(it.ex_works), Math.round(first * (own ? 1.025 : 1) / 10) * 10);
+    if (own) assert.doesNotMatch(w, /ANOTHER DOCKET/); else assert.match(w, /ANOTHER DOCKET with the same ERP item/);
+  }
+  assert.deepEqual(asked, ['FILE22401', 'FILE22401']);
 });
