@@ -3,12 +3,13 @@ import * as XLSX from "xlsx";
 import { pool } from "@/lib/prisma";
 import { getSessionUser } from "@/lib/auth";
 import { readCostingRuns, DRAFT_BANNER } from "@/lib/costingRun";
+import { costingSheet } from "@/lib/costingSheet";
 
 export const dynamic = "force-dynamic";
 
 const n = (v: string | null) => (v == null ? "" : Number(v));
 
-// Plain workbook of one draft run (SUMMARY / ITEM COSTING / RM DETAIL). NOT Touhid's template.
+// Workbook of one draft run: SUMMARY (warnings), COSTING (the costing template's layout, live formulas), RM DETAIL (sources).
 export async function GET(_request: Request, { params }: { params: Promise<{ runId: string }> }) {
   // costing sheets are restricted documents: signed-in users only
   if (!(await getSessionUser())) return NextResponse.json({ error: "Sign in required" }, { status: 401 });
@@ -24,20 +25,17 @@ export async function GET(_request: Request, { params }: { params: Promise<{ run
   }
   if (!run) return NextResponse.json({ error: "Costing run not found" }, { status: 404 });
 
+  const sheet = costingSheet(run);
   const summary = [
     [DRAFT_BANNER],
-    ["Note", "Plain export of the draft run. This is NOT Touhid's costing template (ENQ-21846-25-26 format) and has no live formulas."],
+    ["Note", "COSTING follows the costing template (TM26Y-00549, AUTO CALCULATION SHEET (2)) with live formulas: edit a %, a rate in row 3 or the freight per km and it recalculates. RM columns are this docket's BOM RMs."],
     ["Docket", run.docket_no], ["Revision", run.revision], ["Status", run.status],
     ["RM rate policy", run.rm_rate_policy], ["RM base date", run.rm_base_date ?? ""],
     ["Created by", run.created_by ?? ""], ["Created at", run.created_at],
     [],
     ["Item", "Warning"],
     ...run.items.flatMap(it => it.warnings.map(w => [it.it_code, w])),
-  ];
-  const items = [
-    ["Item", "ERP item", "Qty", "Unit", "BOM ID", "BOM note", "RM cost", "Drum cost", "Freight", "Ex-works", "Price ex GST", "GST", "Price incl GST", "Warnings"],
-    ...run.items.map(it => [it.it_code, it.erp_item ?? "", n(it.qty), it.unit ?? "", it.bom_id ?? "", it.bom_match_note ?? "",
-      n(it.rm_cost), n(it.drum_cost), n(it.freight), n(it.ex_works), n(it.price_ex_gst), n(it.gst), n(it.price_incl_gst), it.warnings.join(" | ")]),
+    ...sheet.warnings.map(w => ["COSTING", w]),
   ];
   const rm = [
     ["Item", "RM", "Consumption", "Unit", "Rate", "Rate date", "Amount", "Consumption source", "Source ref", "Formula"],
@@ -47,7 +45,7 @@ export async function GET(_request: Request, { params }: { params: Promise<{ run
 
   const wb = XLSX.utils.book_new();
   XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(summary), "SUMMARY");
-  XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(items), "ITEM COSTING");
+  XLSX.utils.book_append_sheet(wb, sheet.ws, "COSTING");
   XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(rm), "RM DETAIL");
   const buffer: Buffer = XLSX.write(wb, { type: "buffer", bookType: "xlsx" });
 

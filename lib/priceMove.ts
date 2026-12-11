@@ -10,7 +10,7 @@
 //
 // Rate change follows the costing logic (costing/engine.ts applyMarkups; checked on IT1064 / BOM U1-C0003-3626, 7-Dec-2026:
 // RM cost 5,16,464.84 reproduced exactly with "Alumimium" at Rs 321/kg):
-//   change in rate per unit = change in Al Rs/kg x Al kg per unit (BOM "Aluminium Wire Rod") x (1 + MFG + PROF) x (1 + Intt + Insp + TTR)
+//   change in rate per unit = change in Al Rs/kg x Al kg per unit (BOM "Aluminium Wire Rod") x (1 + extra + MFG + PROF) x (1 + Intt + Insp + TTR)
 // The new rate always starts from the last offer (quoted rate less any discount already offered).
 // Mails never show aluminium prices: the party must not be able to work out the 80% kept for negotiation.
 import type { Db } from "../sync/lib.ts";
@@ -47,9 +47,9 @@ const addDays = (d: string, n: number) => new Date(Date.parse(d) + n * dayMs).to
 /** Life cycle end: months after the first quotation; 31 Jan + 1 month -> 28/29 Feb. */
 export const lifeCycleEnd = (q: Pick<Quote, "first_quote_date">, months = 1) => addMonths(q.first_quote_date, months);
 
-/** Markup multiplier of the costing sheet: (1 + MFG + PROF) x (1 + Intt + Insp + TTR), percentages as fractions. */
-export const markupFactor = (p: { mfg: number; prof: number; intt: number; insp: number; ttr: number }) =>
-  (1 + p.mfg + p.prof) * (1 + p.intt + p.insp + p.ttr);
+/** Markup multiplier of the costing sheet: (1 + extra consumption + MFG + PROF) x (1 + Intt + Insp + TTR), percentages as fractions. */
+export const markupFactor = (p: { mfg: number; prof: number; intt: number; insp: number; ttr: number; extra?: number }) =>
+  (1 + (p.extra ?? 0) + p.mfg + p.prof) * (1 + p.intt + p.insp + p.ttr);
 
 /** Rupees of rate per unit for each rupee per kg the aluminium price moves. */
 const perRupee = (q: Quote) => q.al_qty_per_unit * q.markup_factor;

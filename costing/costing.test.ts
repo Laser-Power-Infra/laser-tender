@@ -115,3 +115,16 @@ test('markup order reproduces Touhid costings', async () => {
     near(m.exWorks * 1.18, price);
   }
 });
+
+// Costing template TM26Y-00549 (ENQ-22415, AUTO CALCULATION SHEET (2), 11 Dec 2026): RM + drum, extra consumption, MFG -> 1st EXW; Intt 1%, Insp 1% -> EXW.
+test('markup chain reproduces the costing template: control cable, power cable, 500 m drum item', async () => {
+  const { applyMarkups } = await import('./engine.ts');
+  for (const [cost, extra, mfg, exw] of [
+    [143198, 0.015, 0.05, 155555.9874],      // row 4: 3C x 2.5 CU/ARD control cable, drum 1,665/km
+    [74758, 0.01, 0.12, 86166.0708],         // row 9: 2C x 6 AL/ARD power cable
+    [1489006, 0.01, 0.12, 1716228.3156],     // row 16: 3.5C x 300 AL/ARD, 500 m drum (16,500 / 0.5 km = 33,000/km included)
+  ]) {
+    const m = applyMarkups({ rm: cost, drum: 0 }, { mfg, profit: 0, insp: 0.01, ttr: 0, gst: 0.18, extra }, 1, 0);
+    assert.ok(Math.abs(m.exWorks - exw) < 0.001, `${m.exWorks} vs ${exw}`);
+  }
+});

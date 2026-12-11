@@ -8,7 +8,7 @@ export interface ItemInput {
   rmRates: RateRow[]; rmPolicy: RmPolicy; baseDate?: string | null; today: string;
   drumCostPerUnit: number;                   // already per unit of qty (drum cost / length etc. - see COSTING_RULES.md TO VERIFY)
   freightPerUnit: number;                    // from freightTotal().total / qty
-  pct: { mfg: number; profit: number; insp: number; ttr: number; gst: number };   // fractions, e.g. 0.18
+  pct: { mfg: number; profit: number; insp: number; ttr: number; gst: number; extra?: number };   // fractions, e.g. 0.18; extra = extra consumption
   interest: InterestInput;                   // pct is derived: 1% / 30 days
   specialVaPct?: number | null;              // only if DVG approval is present (caller enforces)
 }
@@ -24,17 +24,20 @@ export interface ItemOutput {
  *    1st EXW   = cost x (1 + MFG %)                                  - exact on 265 of 265
  *    EXW       = 1st EXW x (1 + Intt % + Insp % [+ TTR %])           - additive, exact on the 3 items that carry Intt/Insp
  *    price     = EXW x (1 + GST %)                                   - exact on 260 of 265
- *  NOT verified, because no item in those sheets uses them: PROF % and special VA % (placed with MFG, following the sheet's column
- *  order FIRM / MFG / PROF -> 1st EXW), TTR % (placed with Intt/Insp, following Intt / Insp / TTR -> EXW), FIRM %, and freight. */
+ *  Confirmed by the costing template (TM26Y-00549 TOTAL COST ATTACHMENT, ENQ-22415, 11 Dec 2026, "AUTO CALCULATION SHEET (2)"):
+ *    extra consumption value = cost x extra %   (1.5% on control cables, 1% on power cables there: "Extra 15 mtr for control & 10 mtr for power")
+ *    1st EXW = cost + extra + cost x MFG % + cost x PROF %;  EXW = 1st EXW x (1 + Intt % + Insp % + TTR %);  price = (EXW + freight) x (1 + GST %).
+ *  FIRM % is not used by the template's formulas. Special VA % stays with PROF % (not in the template). */
 export function applyMarkups(base: { rm: number; drum: number }, pct: ItemInput['pct'], interestPct: number, vaPct: number) {
   const cost = base.rm + base.drum;
+  const extra = cost * (pct.extra ?? 0);
   const mfg = cost * pct.mfg;
   const profit = cost * (pct.profit + vaPct);
-  const firstExw = cost + mfg + profit;
+  const firstExw = cost + extra + mfg + profit;
   const insp = firstExw * pct.insp;
   const ttr = firstExw * pct.ttr;
   const interest = firstExw * (interestPct / 100);
-  return { exWorks: firstExw + insp + ttr + interest, parts: { mfg, insp, ttr, profit, interest } };
+  return { exWorks: firstExw + insp + ttr + interest, parts: { extra, mfg, insp, ttr, profit, interest } };
 }
 
 export function costItem(i: ItemInput): ItemOutput {

@@ -23,7 +23,7 @@ export async function addQuoteAction(f: FormData) {
     quotation_no: text("quotation_no"), bom_id: text("bom_id"), party_name: text("party_name"), party_email: email(f.get("party_email")), item: text("item"),
     quantity: pos(f.get("quantity")), quoted_rate: pos(f.get("quoted_rate")), quote_date: date(f.get("quote_date")), validity_date: date(f.get("validity_date")),
     basis: text("price_basis"), account_name: text("account_name"), account_email: email(f.get("account_email")),
-    mfg: pctOf(f.get("mfg")), prof: pctOf(f.get("prof")), intt: pctOf(f.get("intt")), insp: pctOf(f.get("insp")), ttr: pctOf(f.get("ttr")),
+    extra: pctOf(f.get("extra")), mfg: pctOf(f.get("mfg")), prof: pctOf(f.get("prof")), intt: pctOf(f.get("intt")), insp: pctOf(f.get("insp")), ttr: pctOf(f.get("ttr")),
   };
   const bad = Object.entries(v).filter(([, x]) => x === null || x === "").map(([k]) => k.replace(/_/g, " "));
   if (bad.length) back(`Missing or invalid: ${bad.join(", ")}`);
@@ -41,7 +41,7 @@ export async function addQuoteAction(f: FormData) {
     if (!al) back(`BOM ${v.bom_id} is not in the BOM master or has no "Aluminium Wire Rod" line`);
     const base = await alPriceOn(pool, v.quote_date!);
     if (!base) back(`No aluminium price on or before ${v.quote_date} in the synced rate sheet`);
-    const factor = markupFactor({ mfg: v.mfg!, prof: v.prof!, intt: v.intt!, insp: v.insp!, ttr: v.ttr! });
+    const factor = markupFactor({ extra: v.extra!, mfg: v.mfg!, prof: v.prof!, intt: v.intt!, insp: v.insp!, ttr: v.ttr! });
     const { rows } = await pool.query(`INSERT INTO price_quote (quotation_no, docket_no, erp_code, bom_id, party_name, party_email, item, quantity, unit,
         al_qty_per_unit, markup_factor, margin, price_basis, account_name, account_email, first_quote_date, quote_date, validity_date, quoted_rate, quote_al, base_al, created_by)
       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, 'km', $9, $10, $11, $12, $13, $14, $15, $15, $16, $17, $18, $18, $19) RETURNING id`,

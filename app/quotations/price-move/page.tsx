@@ -62,7 +62,7 @@ export default async function PriceMovePage({ searchParams }: { searchParams: Pr
             </p>
             <p style={{ fontSize: 13 }}>
               Price: <a href={settings.sheetUrl} target="_blank" rel="noreferrer">sheet</a>, tab {settings.tab}, column {settings.column}, newest dated row.
-              Rate change per km = aluminium change (Rs/kg) × BOM aluminium kg/km × (1 + MFG + PROF) × (1 + Intt + Insp + TTR), starting from the last offer.
+              Rate change per km = aluminium change (Rs/kg) × BOM aluminium kg/km × (1 + extra consumption + MFG + PROF) × (1 + Intt + Insp + TTR), starting from the last offer.
             </p>
             {user.role === "ADMIN" && (
               <form action={saveSettingsAction} style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "end" }}>
@@ -176,6 +176,7 @@ function AddForm({ today }: { today: string }) {
         {f("quoted_rate", "Quoted rate per km (last offer)", "number", num)}
         {f("quote_date", "Quotation date", "date", { required: true, defaultValue: today })}
         {f("validity_date", "Valid till (enquiry's validity, else 7 days)", "date", { required: true, defaultValue: addDays(today, 7) })}
+        {f("extra", "Extra consumption %", "number", { step: "any", min: "0" })}
         {f("mfg", "MFG %", "number", { step: "any", min: "0", required: true })}
         {f("prof", "PROF %", "number", { step: "any", min: "0" })}
         {f("intt", "Intt %", "number", { step: "any", min: "0" })}

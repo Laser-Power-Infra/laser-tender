@@ -5,7 +5,7 @@ import { costItem, type ItemInput } from "../costing/engine";
 import type { ConsumptionSource, RateRow } from "../costing/rules";
 
 export const NO_CONSUMPTION = "consumption not available - ask Soumitra Dey / Soumyashree Samanta";
-export const DRAFT_BANNER = "DRAFT for Touhid's review — profit, TTR, special VA and freight are NOT verified against his sheets";
+export const DRAFT_BANNER = "DRAFT for Touhid's review — extra consumption and freight per km are inputs to check; special VA % is not in the template";
 
 // NON CHAIN BOM RM names equal the DAILY MKT CP column names except for case / repeated spaces.
 export const RATE_TAB = "DAILY MKT CP";
@@ -95,7 +95,8 @@ export async function draftCosting(db: Db, docketNo: string, actor: string, toda
         warnings.push(
           `RM rate policy ${rmPolicy} (enquiry price basis: ${basis ?? "not stated"}); rates from ${RATE_TAB}`,
           `consumption taken as-is from NON CHAIN BOM ${bomId} (the sheet states no unit / per-what basis) - verify against item unit ${it.unit ?? "?"}`,
-          "markup order follows Touhid's sheets for MFG, Intt, Insp and GST; placement of PROF %, TTR % and special VA % is NOT verified (no costing uses them)",
+          "markup chain as the costing template (TM26Y-00549): extra consumption, MFG and PROF on RM + drum; Intt, Insp and TTR on 1st EXW; special VA % placed with PROF (not in the template)",
+          "extra consumption 0%: the item list has no control/power cable field (template: 1.5% control, 1% power) - set it in the sheet",
           `freight per unit = 0: full-truck to per-unit conversion is an open question (OPEN_QUESTIONS Q10)${it.freight != null ? `; item-list freight ${Number(it.freight)} NOT applied` : ""}`,
           drum.note,
         );
@@ -115,7 +116,7 @@ export async function draftCosting(db: Db, docketNo: string, actor: string, toda
           })),
           rmRates, rmPolicy, baseDate, today,
           drumCostPerUnit: drum.perKm, freightPerUnit: 0,
-          pct: { mfg: pct.mfg ?? 0, profit: pct.profit ?? 0, insp: pct.insp ?? 0, ttr: pct.ttr ?? 0, gst: pct.gst ?? 0 },
+          pct: { mfg: pct.mfg ?? 0, profit: pct.profit ?? 0, insp: pct.insp ?? 0, ttr: pct.ttr ?? 0, gst: pct.gst ?? 0, extra: 0 },
           interest: { statedCreditDays: Math.round((intt ?? 0) * 3000 * 1e6) / 1e6, orderValueRupees: 0 },
           specialVaPct: approved ? va : null,
         };
@@ -152,6 +153,7 @@ export interface ItemCostingView {
   id: string; it_code: string; erp_item: string | null; qty: string | null; unit: string | null; bom_id: string | null; bom_match_note: string | null;
   rm_cost: string | null; drum_cost: string | null; freight: string | null; ex_works: string | null; price_ex_gst: string | null; gst: string | null; price_incl_gst: string | null;
   warnings: string[]; rm: RmDetailView[];
+  pct: { mfg: number; profit: number; insp: number; ttr: number; gst: number; extra?: number } | null; intt_pct: string | null; va_pct: string | null;   // Intt in %, VA a fraction
 }
 export interface CostingRunView { id: string; docket_no: string; revision: number; status: string; rm_rate_policy: string; rm_base_date: string | null; created_by: string | null; created_at: string; items: ItemCostingView[] }
 
@@ -164,7 +166,8 @@ export async function readCostingRuns(db: Db, by: "docket_no" | "id", value: str
   for (const r of runs) {
     r.items = (await db.query(
       `SELECT id::text, it_code, erp_item, qty::text, unit, bom_id, bom_match_note, rm_cost::text, drum_cost::text, freight::text, ex_works::text,
-              price_ex_gst::text, gst::text, price_incl_gst::text, coalesce(breakdown->'warnings', '[]'::jsonb) AS warnings
+              price_ex_gst::text, gst::text, price_incl_gst::text, coalesce(breakdown->'warnings', '[]'::jsonb) AS warnings,
+              inputs->'pct' AS pct, breakdown->'interest'->>'pct' AS intt_pct, inputs->>'specialVaPct' AS va_pct
          FROM item_costing WHERE run_id = $1 ORDER BY id`, [r.id])).rows;
     for (const it of r.items) {
       it.rm = (await db.query(
