@@ -17,7 +17,7 @@ import type { Db } from "../sync/lib.ts";
 import { inTransaction } from "../sync/lib.ts";
 import { fetchTab, googleToken } from "../sync/gsheets_sync.ts";
 import { addMonths, parseSheetDate } from "../costing/pv.ts";
-import { RATE_TAB } from "./costingRun.ts";
+import { DESIGN_RATE_TAB, RATE_TAB, priceListLayers } from "./costingRun.ts";
 
 export interface Rules { trigger: number; discountShare: number; lifeMonths: number; autoSend: boolean; cc: string }
 export const DEFAULT_RULES: Rules = { trigger: 0.02, discountShare: 0.2, lifeMonths: 1, autoSend: false, cc: "" };
@@ -167,7 +167,17 @@ export async function alPriceOn(db: Db, date: string): Promise<{ price: number; 
   return rows[0] ?? null;
 }
 
-/** Aluminium kg per km of a BOM in the BOM master (NON CHAIN BOM), as the costing reads it. */
+// Aluminium materials of the Circulars price list (conductor and aluminium armour); the trigger follows the "Alumimium" price move.
+export const AL_COLUMNS = ["Alumimium", "Alumimium Alloy", "AL-59", "AL-7", "AL-4", "Aluminium Round Wire", "Aluminium Flat Strip"];
+
+/** Aluminium kg per km of an item from the price list, as the costing reads it (Puja: "refer costing sheet"); null when it has none. */
+export async function priceListAluminium(db: Db, itemCode: string): Promise<{ kg: number; erpCode: string; columns: string[] } | null> {
+  const al = (await priceListLayers(db, itemCode)).filter(l => AL_COLUMNS.some(c => c.toLowerCase() === l.rm_name.toLowerCase()));
+  const kg = Math.round(al.reduce((a, l) => a + l.kg, 0) * 1e6) / 1e6;
+  return kg > 0 ? { kg, erpCode: itemCode.trim().toUpperCase(), columns: al.map(l => l.rm_name) } : null;
+}
+
+/** Aluminium kg per km of a BOM in the BOM master (NON CHAIN BOM): the fallback when the item has no price-list weights. */
 export async function bomAluminium(db: Db, bomId: string): Promise<{ kg: number; erpCode: string | null } | null> {
   const { rows } = await db.query(`SELECT sum(consumption)::float8 AS kg, min(erp_code) AS erp_code FROM non_chain_bom WHERE btrim(bom_id) = $1 AND rm_name = 'Aluminium Wire Rod'`, [bomId.trim()]);
   return rows[0]?.kg ? { kg: rows[0].kg, erpCode: rows[0].erp_code } : null;
@@ -291,6 +301,16 @@ export async function rejectDraft(db: Db, eventId: number, by: string): Promise<
 
 // ---- RM mix (shown only; the trigger runs on aluminium): each BOM line's rate then and now from the costing's rate tab ----
 export interface MixLine { rm_name: string; kg: number; then: number | null; now: number | null; now_date?: string | null }
+
+/** RM mix of an item: its price-list layers at DAILY RM RATES (as the costing), else its BOM at DAILY MKT CP. */
+export async function itemMix(db: Db, erpCode: string | null, bomId: string, then: string, now: string): Promise<MixLine[]> {
+  const layers = erpCode ? await priceListLayers(db, erpCode) : [];
+  if (!layers.length) return bomId.trim() ? rmMix(db, bomId, then, now) : [];
+  const rate = (p: string, col = "rate::float8") => `(SELECT ${col} FROM rm_rate r WHERE r.source_tab = $1 AND r.rate_date <= ${p}::date
+    AND lower(regexp_replace(btrim(r.rm_name), '\\s+', ' ', 'g')) = lower(regexp_replace(btrim(l.rm_name), '\\s+', ' ', 'g')) ORDER BY r.rate_date DESC LIMIT 1)`;
+  return (await db.query(`SELECT l.rm_name, l.kg::float8 AS kg, ${rate("$2")} AS then, ${rate("$3")} AS now, ${rate("$3", "r.rate_date::text")} AS now_date
+    FROM jsonb_to_recordset($4::jsonb) AS l(rm_name text, kg numeric) ORDER BY l.kg DESC`, [DESIGN_RATE_TAB, then, now, JSON.stringify(layers)])).rows;
+}
 
 export async function rmMix(db: Db, bomId: string, then: string, now: string): Promise<MixLine[]> {
   const rate = (p: string, col = "rate::float8") => `(SELECT ${col} FROM rm_rate r WHERE r.source_tab = $2 AND r.rate_date <= ${p}::date

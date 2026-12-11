@@ -6,7 +6,7 @@ import { Db, loadColumns } from '../sync/lib.ts';
 import { schemaSql } from '../sync/env.ts';
 import { seed } from '../sync/seed.ts';
 import { REPORTS, reportRows } from './reports.ts';
-import { DEFAULT_RULES, alPriceOn, approveDraft, bomAluminium, rejectDraft, runPriceMove, type Mail } from './priceMove.ts';
+import { DEFAULT_RULES, alPriceOn, approveDraft, bomAluminium, itemMix, priceListAluminium, rejectDraft, runPriceMove, type Mail } from './priceMove.ts';
 const AUTO = { ...DEFAULT_RULES, autoSend: true };
 import { addItem,createEnquiry, formFields, getForEdit, listItems, picklistOptions, updateEnquiry, updateItem } from './enquiryWrite.ts';
 
@@ -213,6 +213,16 @@ test('price-move: ERP contract closes the quotation; BOM aluminium and base pric
   await db.query(`INSERT INTO rm_rate (rate_date, rm_name, rate, source_tab) VALUES ('2026-12-07', 'Alumimium', 321, 'DAILY RM RATES'), ('2026-12-09', 'Alumimium', 315, 'DAILY RM RATES')`);
   assert.deepEqual(await alPriceOn(db, '2026-12-08'), { price: 321, date: '2026-12-07' });
   assert.equal(await alPriceOn(db, '2026-12-01'), null);
+
+  // price list: aluminium kg/km from its aluminium columns (conductor + Al armour), RM mix at DAILY RM RATES
+  await db.query(`INSERT INTO sheet_snapshot (sheet_key, tab_name, row_no, data) VALUES ('CIRCULARS', 'price list', 9,
+    '{"Item Code":"FA0100001","Alumimium":"1015.00","Alumimium Alloy":"256.00","LT-XLPE":"279.00","PRICE LIST FOR TODAY":"5,639.17"}')`);
+  assert.deepEqual(await priceListAluminium(db, 'fa0100001'), { kg: 1271, erpCode: 'FA0100001', columns: ['Alumimium', 'Alumimium Alloy'] });
+  assert.equal(await priceListAluminium(db, 'FA9999999'), null);
+  await db.query(`INSERT INTO rm_rate (rate_date, rm_name, rate, source_tab) VALUES ('2026-12-07', 'LT-XLPE', 150, 'DAILY RM RATES'), ('2026-12-09', 'LT-XLPE', 160, 'DAILY RM RATES')`);
+  const mix = await itemMix(db, 'FA0100001', '', '2026-12-08', '2026-12-09');
+  assert.deepEqual(mix.find(m => m.rm_name === 'LT-XLPE'), { rm_name: 'LT-XLPE', kg: 279, then: 150, now: 160, now_date: '2026-12-09' });
+  assert.deepEqual(await itemMix(db, 'FA9999999', '', '2026-12-08', '2026-12-09'), []);   // no price list, no BOM
 });
 
 test('price-move drafts: nothing sent or re-based until approved; pending draft skipped; rejected move not re-drafted', async () => {

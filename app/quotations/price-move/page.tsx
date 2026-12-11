@@ -4,7 +4,7 @@ import Link from "next/link";
 import { pool } from "@/lib/prisma";
 import { getSessionUser } from "@/lib/auth";
 import { istToday } from "@/lib/mailIngest";
-import { DEFAULT_RULES, DEFAULT_SOURCE, calculation, decide, mixMove, readAlPrice, readRules, readSettings, rmMix, selectQuotes, type Mail, type MixLine, type Quote, type Rules } from "@/lib/priceMove";
+import { DEFAULT_RULES, DEFAULT_SOURCE, calculation, decide, itemMix, mixMove, readAlPrice, readRules, readSettings, selectQuotes, type Mail, type MixLine, type Quote, type Rules } from "@/lib/priceMove";
 import { addDays } from "@/costing/pv";
 import { FilterTable } from "@/components/FilterTable";
 import { addQuoteAction, decideDraftAction, saveRulesAction, saveSettingsAction } from "@/actions/priceMove";
@@ -37,7 +37,7 @@ export default async function PriceMovePage({ searchParams }: { searchParams: Pr
     if (sp.id) events = (await pool.query(`SELECT at::text, rev, kind, base_al::float8, al_now::float8, move_pct::float8, rate_before::float8, new_rate::float8,
       discount_now::float8, discount_total::float8, message_ids, mail_error, status, approved_by FROM price_quote_event WHERE quote_id = $1 ORDER BY id DESC`, [Number(sp.id)])).rows;
     const one = quotes.find(q => String(q.id) === sp.id);
-    if (one) mix = await rmMix(pool, one.bom_id, one.quote_date, today);
+    if (one) mix = await itemMix(pool, one.erp_code, one.bom_id, one.quote_date, today);
   } catch (err) {
     if (["42P01", "42703"].includes((err as { code?: string })?.code ?? "")) problem = "Not available yet: the price_quote tables are not deployed in this database (migrations 20261210130000, 20261211090000 and 20261212090000). Database says: " + (err as Error).message;
     else { console.error("[PriceMove] Error:", err); problem = "This page could not be loaded. Please try again."; }
@@ -130,7 +130,7 @@ function Query({ q, al, today, events, rules, mix }: { q: Quote; al: number | nu
   const rows: [string, string][] = [
     ["Quotation no.", q.quotation_no], ["Party", `${q.party_name} (${q.party_email})`], ["Item", `${q.item}, ${n2(q.quantity)} ${q.unit ?? ""}`], ["Account holder", `${q.account_name} (${q.account_email})`],
     ["Price basis", q.price_basis], ["Revision", `${q.rev} dated ${dmy(q.quote_date)}, valid till ${dmy(q.validity_date)}`],
-    ["Life cycle", `${dmy(q.first_quote_date)} to ${dmy(c.lifeCycleEnd)}`], ["Quoted rate (per km)", n2(q.quoted_rate)], ["BOM", `${q.bom_id}${q.erp_code ? ` (ERP ${q.erp_code})` : ""}: aluminium ${n2(q.al_qty_per_unit)} kg/km`],
+    ["Life cycle", `${dmy(q.first_quote_date)} to ${dmy(c.lifeCycleEnd)}`], ["Quoted rate (per km)", n2(q.quoted_rate)], ["Item", `${q.erp_code ?? "-"}${q.bom_id ? ` (BOM ${q.bom_id})` : " (price list)"}: aluminium ${n2(q.al_qty_per_unit)} kg/km`],
     ["Markup factor", `${q.markup_factor.toFixed(4)} (rate moves Rs ${n2(c.perRupee)}/km per Rs 1/kg of aluminium)`],
     ["Base price (aluminium)", n2(c.basePrice)], ["Current price (aluminium)", c.currentPrice == null ? "not available" : n2(c.currentPrice)],
     ["Price moved", `${pctText(c.move)}${c.rateChangeNow == null ? "" : ` (rate effect Rs ${n2(c.rateChangeNow)}/km)`}`], ["Status", q.closed_reason ? `closed: ${q.closed_reason}` : "open"], ["Discount already offered", n2(c.discountOffered)], ["Left for negotiation", n2(c.leftForNegotiation)],
@@ -164,14 +164,15 @@ function AddForm({ today }: { today: string }) {
   return (
     <section style={{ marginTop: 24 }}>
       <h2 style={{ fontWeight: 600 }}>Add a quotation</h2>
-      <p style={{ fontSize: 13 }}>One line per item. The aluminium kg/km comes from the BOM; the aluminium price at quoting from the rate sheet for the quotation date. Markups as in the costing sheet (blank = 0).</p>
+      <p style={{ fontSize: 13 }}>One line per item. The aluminium kg/km comes from the Circulars price list (as the costing), else from the BOM id; the aluminium price at quoting from the rate sheet for the quotation date. Markups as in the costing sheet (blank = 0).</p>
       <form action={addQuoteAction} style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(220px, 1fr))", gap: 8, alignItems: "end" }}>
         {f("quotation_no", "ERP quotation no.", "text", { required: true })}
         {f("docket_no", "Docket no.")}
         {f("party_name", "Party name", "text", { required: true })}
         {f("party_email", "Party email", "email", { required: true })}
         {f("item", "Item", "text", { required: true })}
-        {f("bom_id", "BOM id used in the costing", "text", { required: true, placeholder: "U1-C0003-3626" })}
+        {f("erp_code", "ERP item code", "text", { required: true, placeholder: "FA2900035" })}
+        {f("bom_id", "BOM id (only if the item has no price-list weights)", "text", { placeholder: "U1-C0003-3626" })}
         {f("quantity", "Quantity (km)", "number", num)}
         {f("quoted_rate", "Quoted rate per km (last offer)", "number", num)}
         {f("quote_date", "Quotation date", "date", { required: true, defaultValue: today })}

@@ -5,7 +5,7 @@ import { redirect } from "next/navigation";
 import { pool } from "@/lib/prisma";
 import { requireUser } from "@/lib/auth";
 import { istToday } from "@/lib/mailIngest";
-import { RULE_KEYS, SETTING_COLUMN, SETTING_SHEET, SETTING_TAB, alPriceOn, approveDraft, bomAluminium, markupFactor, rejectDraft, sheetId } from "@/lib/priceMove";
+import { RULE_KEYS, SETTING_COLUMN, SETTING_SHEET, SETTING_TAB, alPriceOn, approveDraft, bomAluminium, priceListAluminium, markupFactor, rejectDraft, sheetId } from "@/lib/priceMove";
 
 const PATH = "/quotations/price-move";
 const back = (msg: string, ok = false): never => redirect(`${PATH}?${ok ? "ok" : "error"}=${encodeURIComponent(msg)}`);
@@ -20,7 +20,7 @@ export async function addQuoteAction(f: FormData) {
   const user = await requireUser();
   const text = (k: string) => String(f.get(k) ?? "").trim();
   const v = {
-    quotation_no: text("quotation_no"), bom_id: text("bom_id"), party_name: text("party_name"), party_email: email(f.get("party_email")), item: text("item"),
+    quotation_no: text("quotation_no"), erp_code: text("erp_code"), party_name: text("party_name"), party_email: email(f.get("party_email")), item: text("item"),
     quantity: pos(f.get("quantity")), quoted_rate: pos(f.get("quoted_rate")), quote_date: date(f.get("quote_date")), validity_date: date(f.get("validity_date")),
     basis: text("price_basis"), account_name: text("account_name"), account_email: email(f.get("account_email")),
     extra: pctOf(f.get("extra")), mfg: pctOf(f.get("mfg")), prof: pctOf(f.get("prof")), intt: pctOf(f.get("intt")), insp: pctOf(f.get("insp")), ttr: pctOf(f.get("ttr")),
@@ -37,15 +37,17 @@ export async function addQuoteAction(f: FormData) {
 
   let id = 0;
   try {
-    const al = await bomAluminium(pool, v.bom_id);
-    if (!al) back(`BOM ${v.bom_id} is not in the BOM master or has no "Aluminium Wire Rod" line`);
+    // aluminium kg/km: the Circulars price list (as the costing), else the BOM given
+    const bomId = text("bom_id");
+    const al = await priceListAluminium(pool, v.erp_code) ?? (bomId ? await bomAluminium(pool, bomId) : null);
+    if (!al) back(`Item ${v.erp_code} has no aluminium weight in the Circulars price list${bomId ? ` and BOM ${bomId} has no "Aluminium Wire Rod" line` : " - add it there, or give the BOM id used"}`);
     const base = await alPriceOn(pool, v.quote_date!);
     if (!base) back(`No aluminium price on or before ${v.quote_date} in the synced rate sheet`);
     const factor = markupFactor({ extra: v.extra!, mfg: v.mfg!, prof: v.prof!, intt: v.intt!, insp: v.insp!, ttr: v.ttr! });
     const { rows } = await pool.query(`INSERT INTO price_quote (quotation_no, docket_no, erp_code, bom_id, party_name, party_email, item, quantity, unit,
         al_qty_per_unit, markup_factor, margin, price_basis, account_name, account_email, first_quote_date, quote_date, validity_date, quoted_rate, quote_al, base_al, created_by)
       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, 'km', $9, $10, $11, $12, $13, $14, $15, $15, $16, $17, $18, $18, $19) RETURNING id`,
-      [v.quotation_no, docket || null, al!.erpCode, v.bom_id, v.party_name, v.party_email, v.item, v.quantity, al!.kg, factor, v.mfg! * 100,
+      [v.quotation_no, docket || null, al!.erpCode ?? v.erp_code, bomId, v.party_name, v.party_email, v.item, v.quantity, al!.kg, factor, v.mfg! * 100,
        v.basis, v.account_name, v.account_email, v.quote_date, v.validity_date, v.quoted_rate, base!.price, user.email]);
     id = rows[0].id;
   } catch (err) {
