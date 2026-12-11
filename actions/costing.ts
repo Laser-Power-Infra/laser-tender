@@ -2,8 +2,7 @@
 
 import { pool } from "@/lib/prisma";
 import { requireUser } from "@/lib/auth";
-import { findSheetInputs } from "@/lib/touhidSheet";
-import { DESIGN_RATE_TAB, draftCosting, readCostingRuns, readTypedInputs, saveTypedInputs, type CostingRunView, type DraftResult, type TypedInputs } from "@/lib/costingRun";
+import { priceListLayers, DESIGN_RATE_TAB, draftCosting, readCostingRuns, readTypedInputs, saveTypedInputs, type CostingRunView, type DraftResult, type TypedInputs } from "@/lib/costingRun";
 
 const message = (err: unknown) => (err instanceof Error ? err.message : "An unexpected server error occurred.");
 
@@ -36,9 +35,8 @@ export async function getCostingRuns(docketNo: string): Promise<{ success: boole
 
 export interface CostingInputItem {
   id: string; erp_item: string | null; unit: string | null; list_pct: Record<string, number | null>; typed: TypedInputs | null;
-  // what the run uses when nothing is typed: Touhid's latest costing sheet of the item (% only from this docket's own sheet)
-  fetched: { docket: string; file: string; sameDocket: boolean; layers: TypedInputs["layers"]; pct: TypedInputs["pct"]; drum_per_km: number | null } | null;
-  fetch_notes: string[];
+  // what the run uses when nothing is typed: the item's layer weights in the Circulars price list
+  listed: TypedInputs["layers"];
 }
 
 /** Items of a docket with their typed costing inputs, and the DAILY RM RATES names to pick layer RMs from. */
@@ -53,10 +51,7 @@ export async function getCostingInputs(docketNo: string): Promise<{ success: boo
     const items: CostingInputItem[] = [];
     for (const r of rows) {
       const t = typed.get(r.id) ?? null;
-      const s = t?.layers.length ? { found: null, notes: [] } : await findSheetInputs(pool, docketNo.trim(), String(r.erp_item ?? "").split("@").pop()!.trim()).catch(err => ({ found: null, notes: [message(err)] }));
-      const f = s.found;
-      items.push({ id: r.id, erp_item: r.erp_item, unit: r.unit, typed: t, fetch_notes: s.notes,
-        fetched: f && { docket: f.docket, file: f.file, sameDocket: f.sameDocket, layers: f.layers, pct: f.sameDocket ? f.pct : {}, drum_per_km: f.drum_per_km },
+      items.push({ id: r.id, erp_item: r.erp_item, unit: r.unit, typed: t, listed: await priceListLayers(pool, String(r.erp_item ?? "").split("@").pop()!.trim()),
         list_pct: { mfg: n(r.mfg_pct), prof: n(r.prof_pct), intt: n(r.intt_pct), insp: n(r.insp_pct), ttr: n(r.ttr_charges_pct), extra: n(r.firm_pct) } });
     }
     const rmNames = (await pool.query(`SELECT DISTINCT rm_name FROM rm_rate WHERE source_tab = $1 ORDER BY 1`, [DESIGN_RATE_TAB])).rows.map(r => r.rm_name);

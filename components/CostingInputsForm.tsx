@@ -9,13 +9,13 @@ const toPct = (f: number | null | undefined) => (f == null ? "" : String(Math.ro
 const input = "rounded border border-line px-2 py-1 text-[12px]";
 
 function ItemForm({ item, n }: { item: CostingInputItem; n: number }) {
-  const t = item.typed, f = item.fetched;
-  // nothing typed yet: start from the values fetched from Touhid's costing sheet
-  const start = t?.layers.length ? t.layers : f?.layers ?? [];
+  const t = item.typed;
+  // nothing typed yet: start from the item's weights in the Circulars price list
+  const start = t?.layers.length ? t.layers : item.listed;
   const [layers, setLayers] = useState<{ rm_name: string; kg: string }[]>(
     start.length ? start.map(l => ({ rm_name: l.rm_name, kg: String(l.kg) })) : [{ rm_name: "", kg: "" }]);
-  const [pct, setPct] = useState<Record<Key, string>>(Object.fromEntries(PCTS.map(([k]) => [k, toPct(t?.pct?.[k] ?? (t ? undefined : f?.pct?.[k]))])) as Record<Key, string>);
-  const [drum, setDrum] = useState(t?.drum_per_km ?? (t ? "" : f?.drum_per_km != null ? String(f.drum_per_km) : ""));
+  const [pct, setPct] = useState<Record<Key, string>>(Object.fromEntries(PCTS.map(([k]) => [k, toPct(t?.pct?.[k])])) as Record<Key, string>);
+  const [drum, setDrum] = useState(t?.drum_per_km ?? "");
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
   const [saving, setSaving] = useState(false);
 
@@ -33,14 +33,9 @@ function ItemForm({ item, n }: { item: CostingInputItem; n: number }) {
   return (
     <div className="mb-3 rounded border border-line bg-white p-3">
       <div className="mb-2 text-[13px] font-bold">IT{String(n + 1).padStart(3, "0")} · {item.erp_item ?? "-"} <span className="font-normal">({item.unit ?? "?"})</span></div>
-      {!t && f && (
-        <div role="status" className={`mb-2 text-[12px] ${f.sameDocket ? "text-[#1e8e3e]" : "text-[#b45309]"}`}>
-          Filled from <a className="underline" href={f.file} target="_blank" rel="noopener noreferrer">Touhid&apos;s costing sheet of {f.docket}</a>
-          {f.sameDocket ? " (this docket). The run uses these values; Save only to change them."
-            : " – ANOTHER docket with the same item: weights and drum may differ, % come from the item list. Check, then Save."}
-        </div>
-      )}
-      {!t && !f && <div role="status" className="mb-2 text-[12px] text-[#c62828]">No costing sheet found for this item{item.fetch_notes.length ? ` (${item.fetch_notes.join("; ")})` : ""}: enter the layer weights.</div>}
+      {!t?.layers.length && (item.listed.length
+        ? <div role="status" className="mb-2 text-[12px] text-[#1e8e3e]">Layer weights from the Circulars price list. The run uses them; Save only to change them.</div>
+        : <div role="status" className="mb-2 text-[12px] text-[#c62828]">This item has no weights in the Circulars price list (and the run falls back to its non-chain BOM, if set). Enter the layer weights, or add them to the price list.</div>)}
       <div className="flex flex-wrap gap-6">
         <div>
           <div className="mb-1 text-[11px] font-bold uppercase">Layer weights (kg per km) – replace the non-chain BOM when filled</div>
