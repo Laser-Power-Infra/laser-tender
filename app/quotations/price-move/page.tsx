@@ -39,7 +39,7 @@ export default async function PriceMovePage({ searchParams }: { searchParams: Pr
     const one = quotes.find(q => String(q.id) === sp.id);
     if (one) mix = await rmMix(pool, one.bom_id, one.quote_date, today);
   } catch (err) {
-    if (["42P01", "42703"].includes((err as { code?: string })?.code ?? "")) problem = "Not available yet: the price_quote tables are not deployed in this database (migrations 20261210130000, 20261211090000 and 20261212090000).";
+    if (["42P01", "42703"].includes((err as { code?: string })?.code ?? "")) problem = "Not available yet: the price_quote tables are not deployed in this database (migrations 20261210130000, 20261211090000 and 20261212090000). Database says: " + (err as Error).message;
     else { console.error("[PriceMove] Error:", err); problem = "This page could not be loaded. Please try again."; }
   }
   if (!problem) {
