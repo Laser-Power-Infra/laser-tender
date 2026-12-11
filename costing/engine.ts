@@ -53,7 +53,8 @@ export function costItem(i: ItemInput): ItemOutput {
   const rm = rm_detail.reduce((a, d) => a + (d.amount ?? 0), 0);
   const ip = interestPct(i.interest);
   const m = applyMarkups({ rm, drum: i.drumCostPerUnit }, i.pct, ip.pct, i.specialVaPct ?? 0);
-  const exWorks = m.exWorks;
+  // EXW rounded to Rs 10: ROUND(..,-1) in Touhid's sheets (TM26Y-00549 TOUHID tab, Costing_22401 AUTO tab E4)
+  const exWorks = Math.round(m.exWorks / 10) * 10;
   const priceEx = exWorks + i.freightPerUnit;
   const gst = priceEx * i.pct.gst;
   return {

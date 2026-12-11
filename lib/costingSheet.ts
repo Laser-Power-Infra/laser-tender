@@ -1,7 +1,7 @@
 // One costing run in the layout of the costing template (TM26Y-00549 TOTAL COST ATTACHMENT, tab "AUTO CALCULATION SHEET (2)"):
 // row 2 headers, row 3 the rate of each RM column, one row per item from row 4, live formulas so a changed % or freight recalculates.
 // Columns: docket .. total price, BOM id, one column per RM (kg per km), drum cost per km, then the markup chain of costing/engine.ts.
-// The RM columns are the docket's own BOM RMs (rate tab DAILY MKT CP), not the template's fixed list of DAILY RM RATES names.
+// The RM columns are the docket's own RMs (typed layer weights at DAILY RM RATES, or BOM RMs at DAILY MKT CP), not the template's fixed list.
 import * as XLSX from "xlsx";
 import type { CostingRunView } from "./costingRun";
 
@@ -43,14 +43,14 @@ export function costingSheet(run: CostingRunView): { ws: XLSX.WorkSheet; warning
     // values cached next to the formulas, so a viewer that does not recalculate still shows the engine's numbers
     const drum = num(it.drum_cost), total = rms.reduce((a, rm) => a + kg(rm) * (rate.get(rm) ?? 0), 0) + drum;
     const pct = { extra: p.extra ?? 0, mfg: p.mfg, prof: p.profit + num(it.va_pct), intt: num(it.intt_pct) / 100, insp: p.insp, ttr: p.ttr };   // VA is a fraction like MFG; Intt is stored in %
-    const first = total * (1 + pct.extra + pct.mfg + pct.prof), exw = first * (1 + pct.intt + pct.insp + pct.ttr);
+    const first = total * (1 + pct.extra + pct.mfg + pct.prof), exw = Math.round(first * (1 + pct.intt + pct.insp + pct.ttr) / 10) * 10;
     const fr = num(it.freight), price = exw + fr, gst = price * p.gst;
 
     // the run stores no totals when an RM has no rate; here the row stays, marked, until the rate is typed into row 3
     const noRate = [...new Set(it.rm.filter(x => x.rate == null).map(x => x.rm_name))];
     if (noRate.length) warnings.push(`${it.it_code}: INCOMPLETE - no rate for ${noRate.join(", ")}; its prices are short until row 3 has the rate`);
     put(`A${r}`, run.docket_no); put(`B${r}`, run.rm_base_date ?? ""); put(`C${r}`, code ?? ""); put(`D${r}`, `${noRate.length ? "INCOMPLETE (no RM rate) - " : ""}${name ?? ""}`);
-    put(`E${r}`, exw, `${c["1ST EX-WORKS"]}${r}+${c["INTT VALUE"]}${r}+${c["INSP VALUE"]}${r}+${c["TTR Charges VALUE"]}${r}`, MONEY);
+    put(`E${r}`, exw, `ROUND(${c["1ST EX-WORKS"]}${r}+${c["INTT VALUE"]}${r}+${c["INSP VALUE"]}${r}+${c["TTR Charges VALUE"]}${r},-1)`, MONEY);
     put(`F${r}`, fr, undefined, MONEY);
     put(`G${r}`, price, `E${r}+F${r}`, MONEY);
     put(`H${r}`, p.gst, undefined, PCT);

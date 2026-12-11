@@ -290,6 +290,7 @@ model EnquiryItem {
   updated_by                           String?
   deleted_at                           DateTime? @db.Timestamptz(6)
   item_costings                        ItemCosting[]
+  costing_input                        CostingItemInput?
   attachments                          Attachment[]
 
   @@index([docket_no], map: "enquiry_item_docket_idx")
@@ -784,4 +785,19 @@ model PriceQuoteEvent {
 
   @@index([quote_id])
   @@map("price_quote_event")
+}
+
+/// Costing inputs an admin types per item, as Touhid does in his sheets (Costing_22401, 11 Dec 2026).
+/// layers: [{ rm_name, kg }] kg per km, rm_name = a DAILY RM RATES column; when present it replaces the non-chain BOM.
+/// pct: { mfg, prof, intt, insp, ttr, extra } fractions; each one set overrides the item list. drum_per_km overrides the STD DRUM calculation.
+model CostingItemInput {
+  item_id     BigInt      @id
+  layers      Json        @default("[]")
+  pct         Json        @default("{}")
+  drum_per_km Decimal?    @db.Decimal
+  updated_by  String?
+  updated_at  DateTime    @default(now()) @db.Timestamptz(6)
+  item        EnquiryItem @relation(fields: [item_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
+
+  @@map("costing_item_input")
 }

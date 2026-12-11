@@ -9,6 +9,9 @@ export const DRAFT_BANNER = "DRAFT for Touhid's review — extra consumption and
 
 // NON CHAIN BOM RM names equal the DAILY MKT CP column names except for case / repeated spaces.
 export const RATE_TAB = "DAILY MKT CP";
+// Layer weights typed per item use DAILY RM RATES names, the costing rate tab (Puja, 11 Dec 2026; Touhid's sheets).
+export const DESIGN_RATE_TAB = "DAILY RM RATES";
+export interface TypedInputs { layers: { rm_name: string; kg: number }[]; pct: Partial<Record<"mfg" | "prof" | "intt" | "insp" | "ttr" | "extra", number>>; drum_per_km: string | null; updated_by: string | null }
 const norm = (s: string) => s.replace(/\s+/g, " ").trim().toLowerCase();
 const num = (v: unknown) => (v == null ? null : Number(v));
 
@@ -35,11 +38,44 @@ async function drumPerKm(db: Db, it: { propose_erp_item: string | null; unit: st
     + (party ? `; PARTY LENGTH "${party}" is set on the line - verify the drum and length` : "") };
 }
 
+/** Typed inputs by item id. Before migration 20261213090000 is applied the table is missing: no typed inputs. */
+export async function readTypedInputs(db: Db, itemIds: string[]): Promise<Map<string, TypedInputs>> {
+  try {
+    const rows = (await db.query(`SELECT item_id::text, layers, pct, drum_per_km::text, updated_by FROM costing_item_input WHERE item_id::text = ANY($1::text[])`, [itemIds])).rows;
+    return new Map(rows.map(r => [r.item_id, { layers: r.layers ?? [], pct: r.pct ?? {}, drum_per_km: r.drum_per_km, updated_by: r.updated_by }]));
+  } catch (err) {
+    if ((err as { code?: string })?.code === "42P01") return new Map();
+    throw err;
+  }
+}
+
+/** Saves one item's typed inputs after checking them; throws a message fit for the page. pct values are fractions (0.15 = 15%). */
+export async function saveTypedInputs(db: Db, itemId: string, v: Omit<TypedInputs, "updated_by">, actor: string): Promise<void> {
+  const layers = v.layers.map(l => ({ rm_name: String(l.rm_name ?? "").trim(), kg: Number(l.kg) })).filter(l => l.rm_name || l.kg);
+  for (const l of layers) {
+    if (!l.rm_name) throw new Error(`a layer weight ${l.kg} has no RM name`);
+    if (!(l.kg > 0 && l.kg < 100000)) throw new Error(`${l.rm_name}: weight must be a number of kg per km above 0`);
+  }
+  const pct: TypedInputs["pct"] = {};
+  for (const [k, x] of Object.entries(v.pct)) {
+    if (x == null || (x as unknown) === "") continue;
+    const n = Number(x);
+    if (!(n >= 0 && n < 1)) throw new Error(`${k} %: enter a percentage between 0 and 100`);
+    pct[k as keyof TypedInputs["pct"]] = n;
+  }
+  const drum = v.drum_per_km == null || v.drum_per_km === "" ? null : Number(v.drum_per_km);
+  if (drum != null && !(drum >= 0)) throw new Error("drum cost per km must be 0 or more");
+  await db.query(
+    `INSERT INTO costing_item_input (item_id, layers, pct, drum_per_km, updated_by, updated_at) VALUES ($1, $2::jsonb, $3::jsonb, $4, $5, now())
+     ON CONFLICT (item_id) DO UPDATE SET layers = EXCLUDED.layers, pct = EXCLUDED.pct, drum_per_km = EXCLUDED.drum_per_km, updated_by = EXCLUDED.updated_by, updated_at = now()`,
+    [itemId, JSON.stringify(layers), JSON.stringify(pct), drum, actor]);
+}
+
 export interface DraftResult { runId: number; docketNo: string; revision: number; warnings: string[] }
 
 export async function draftCosting(db: Db, docketNo: string, actor: string, today: string): Promise<DraftResult> {
   const items = (await db.query(
-    `SELECT id, propose_erp_item, qty, unit, freight, gst_pct, mfg_pct, prof_pct, intt_pct, insp_pct, ttr_charges_pct,
+    `SELECT id, propose_erp_item, qty, unit, freight, gst_pct, mfg_pct, prof_pct, intt_pct, insp_pct, ttr_charges_pct, firm_pct,
             special_value_addition_pct, special_rate_approval_dvg, actual_non_chain_bom_id, duplicate_item, party_length, destination_pin_code,
             to_char(base_date, 'YYYY-MM-DD') AS base_date
        FROM enquiry_item WHERE docket_no = $1 AND deleted_at IS NULL ORDER BY id`, [docketNo])).rows;
@@ -49,6 +85,7 @@ export async function draftCosting(db: Db, docketNo: string, actor: string, toda
   const basis: string | null = (await db.query("SELECT price_basis FROM enquiry WHERE docket_no = $1", [docketNo])).rows[0]?.price_basis ?? null;
   const rmPolicy = /variation|\bpv\b/i.test(basis ?? "") ? "PV" as const : "FIRM" as const;
   const baseDates = [...new Set(items.map(i => i.base_date).filter(Boolean))];
+  const typedInputs = await readTypedInputs(db, items.map(i => String(i.id)));
 
   return inTransaction(db, async () => {
     const rev = Number((await db.query("SELECT coalesce(max(revision), 0) + 1 AS n FROM costing_run WHERE docket_no = $1", [docketNo])).rows[0].n);
@@ -59,8 +96,14 @@ export async function draftCosting(db: Db, docketNo: string, actor: string, toda
 
     for (const [n, it] of items.entries()) {
       const itCode = `IT${String(n + 1).padStart(3, "0")}`;
-      const bomId = String(it.actual_non_chain_bom_id ?? "").trim();
-      const bom = bomId ? (await db.query("SELECT rm_name, consumption, unit FROM non_chain_bom WHERE bom_id = $1 ORDER BY rm_name", [bomId])).rows : [];
+      const typed = typedInputs.get(String(it.id));
+      const layers = (typed?.layers ?? []).filter(l => String(l.rm_name ?? "").trim() && Number(l.kg) > 0);
+      const design = layers.length > 0;        // typed layer weights replace the non-chain BOM
+      const bomId = design ? "" : String(it.actual_non_chain_bom_id ?? "").trim();
+      const bom: { rm_name: string; consumption: string | number; unit: string | null }[] = design
+        ? layers.map(l => ({ rm_name: l.rm_name.trim(), consumption: Number(l.kg), unit: "kg/km" }))
+        : bomId ? (await db.query("SELECT rm_name, consumption, unit FROM non_chain_bom WHERE bom_id = $1 ORDER BY rm_name", [bomId])).rows : [];
+      const rateTab = design ? DESIGN_RATE_TAB : RATE_TAB;
       const warnings: string[] = [];
       if (String(it.duplicate_item ?? "").trim()) warnings.push(`item line is marked DUPLICATE ITEM ("${it.duplicate_item}") - do not count twice`);
 
@@ -75,28 +118,37 @@ export async function draftCosting(db: Db, docketNo: string, actor: string, toda
             WHERE source_tab = $1 AND rate_date <= $2::date
               AND lower(regexp_replace(btrim(rm_name), '\\s+', ' ', 'g')) IN (SELECT jsonb_array_elements_text($3::jsonb))
             ORDER BY rm_name, rate_date DESC`,
-          [RATE_TAB, rmPolicy === "PV" && baseDate ? baseDate : today, JSON.stringify(bom.map(l => norm(l.rm_name)))])).rows;
+          [rateTab, rmPolicy === "PV" && baseDate ? baseDate : today, JSON.stringify(bom.map(l => norm(l.rm_name)))])).rows;
         const rmRates: RateRow[] = rates.map(r => ({ rate_date: r.rate_date, rate: Number(r.rate), rm_name: bom.find(l => norm(l.rm_name) === norm(r.rm_name))!.rm_name }));
 
-        const pct = { mfg: num(it.mfg_pct), profit: num(it.prof_pct), insp: num(it.insp_pct), ttr: num(it.ttr_charges_pct), gst: num(it.gst_pct) };
+        // A % typed under Costing inputs overrides the item list's column.
+        const over = (k: keyof TypedInputs["pct"], fromList: unknown) => { const v = typed?.pct?.[k]; return v != null && Number.isFinite(Number(v)) ? Number(v) : num(fromList); };
+        const pct = { mfg: over("mfg", it.mfg_pct), profit: over("prof", it.prof_pct), insp: over("insp", it.insp_pct), ttr: over("ttr", it.ttr_charges_pct), gst: num(it.gst_pct), extra: over("extra", it.firm_pct) };
+        const typedKeys = Object.keys(typed?.pct ?? {}).filter(k => typed!.pct[k as keyof TypedInputs["pct"]] != null);
+        if (typedKeys.length) warnings.push(`% typed under Costing inputs (override the item list): ${typedKeys.join(", ")}`);
         const blank = Object.entries(pct).filter(([, v]) => v == null).map(([k]) => k);
-        if (blank.length) warnings.push(`blank % column(s) taken as 0: ${blank.join(", ")}`);
+        if (blank.length) warnings.push(`FLAG: blank % taken as 0: ${blank.join(", ")} - enter them under Costing inputs`
+          + (blank.includes("extra") ? " (extra consumption = FIRM %; template: 1.5% control, 1% power)" : ""));
 
         const approved = String(it.special_rate_approval_dvg ?? "").trim().toUpperCase() === "YES";
         const va = num(it.special_value_addition_pct);
         if (va != null && !approved) warnings.push(`Special VA % ${va} NOT applied: no DVG approval`);
 
-        const drum = await drumPerKm(db, it);
+        const typedDrum = typed?.drum_per_km == null ? null : Number(typed.drum_per_km);
+        const drum = typedDrum != null && Number.isFinite(typedDrum)
+          ? { perKm: typedDrum, note: `drum cost/km ${typedDrum} typed under Costing inputs${typed?.updated_by ? ` by ${typed.updated_by}` : ""}` }
+          : await drumPerKm(db, it);
 
         // Item-list Intt % is a fraction; the engine wants credit days (1 % per 30 days).
-        const intt = num(it.intt_pct);
-        if (intt == null) warnings.push("Intt % blank: interest 0 used - the default rule (< Rs 50 lakh advance / above = 60-day LC) is NOT applied, check payment terms");
+        const intt = over("intt", it.intt_pct);
+        if (intt == null) warnings.push("FLAG: Intt % blank: interest 0 used - the default rule (< Rs 50 lakh advance / above = 60-day LC) is NOT applied; check payment terms and enter it under Costing inputs");
 
         warnings.push(
-          `RM rate policy ${rmPolicy} (enquiry price basis: ${basis ?? "not stated"}); rates from ${RATE_TAB}`,
-          `consumption taken as-is from NON CHAIN BOM ${bomId} (the sheet states no unit / per-what basis) - verify against item unit ${it.unit ?? "?"}`,
-          "markup chain as the costing template (TM26Y-00549): extra consumption, MFG and PROF on RM + drum; Intt, Insp and TTR on 1st EXW; special VA % placed with PROF (not in the template)",
-          "extra consumption 0%: the item list has no control/power cable field (template: 1.5% control, 1% power) - set it in the sheet",
+          `RM rate policy ${rmPolicy} (enquiry price basis: ${basis ?? "not stated"}); rates from ${rateTab}`,
+          design
+            ? `consumption = layer weights (kg/km) typed under Costing inputs${typed?.updated_by ? ` by ${typed.updated_by}` : ""}, priced at ${DESIGN_RATE_TAB}`
+            : `consumption taken as-is from NON CHAIN BOM ${bomId} (the sheet states no unit / per-what basis) - verify against item unit ${it.unit ?? "?"}; this is the ACTUAL costing from the BOM (DAILY MKT CP), the main costing uses typed layer weights at DAILY RM RATES`,
+          "markup chain as the costing template (TM26Y-00549, Costing_22401): extra consumption, MFG and PROF on RM + drum; Intt, Insp and TTR on 1st EXW; EXW rounded to Rs 10; special VA % placed with PROF (not in the template)",
           `freight per unit = 0: full-truck to per-unit conversion is an open question (OPEN_QUESTIONS Q10)${it.freight != null ? `; item-list freight ${Number(it.freight)} NOT applied` : ""}`,
           drum.note,
         );
@@ -109,14 +161,14 @@ export async function draftCosting(db: Db, docketNo: string, actor: string, toda
           qty: num(it.qty) ?? 0, unit: it.unit ?? "",
           rmLines: bom.map(l => ({
             rm_name: l.rm_name, consumption: Number(l.consumption), unit: l.unit ?? undefined,
-            // The engine's source list has no entry for the actual BOM; label it truthfully (rm_detail.consumption_source is text).
-            source: "NON_CHAIN_BOM" as ConsumptionSource,
-            source_ref: `MASTER_BOM_ACTUAL / NON CHAIN BOM, BOM Code ${bomId}`,
-            formula: `consumption = NON CHAIN BOM ${bomId}, column "${l.rm_name}"`,
+            // The engine's source list has no entry for these; label them truthfully (rm_detail.consumption_source is text).
+            source: (design ? "TYPED_LAYERS" : "NON_CHAIN_BOM") as ConsumptionSource,
+            source_ref: design ? `Costing inputs (typed${typed?.updated_by ? ` by ${typed.updated_by}` : ""})` : `MASTER_BOM_ACTUAL / NON CHAIN BOM, BOM Code ${bomId}`,
+            formula: design ? `consumption = typed layer weight "${l.rm_name}" (kg/km)` : `consumption = NON CHAIN BOM ${bomId}, column "${l.rm_name}"`,
           })),
           rmRates, rmPolicy, baseDate, today,
           drumCostPerUnit: drum.perKm, freightPerUnit: 0,
-          pct: { mfg: pct.mfg ?? 0, profit: pct.profit ?? 0, insp: pct.insp ?? 0, ttr: pct.ttr ?? 0, gst: pct.gst ?? 0, extra: 0 },
+          pct: { mfg: pct.mfg ?? 0, profit: pct.profit ?? 0, insp: pct.insp ?? 0, ttr: pct.ttr ?? 0, gst: pct.gst ?? 0, extra: pct.extra ?? 0 },
           interest: { statedCreditDays: Math.round((intt ?? 0) * 3000 * 1e6) / 1e6, orderValueRupees: 0 },
           specialVaPct: approved ? va : null,
         };
@@ -130,7 +182,7 @@ export async function draftCosting(db: Db, docketNo: string, actor: string, toda
                                    rm_cost, drum_cost, freight, ex_works, price_ex_gst, gst, price_incl_gst, inputs, breakdown)
          VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16::jsonb,$17::jsonb) RETURNING id`,
         [runId, it.id, itCode, it.propose_erp_item, it.qty, it.unit, bomId || null,
-          out ? null : bomId ? `BOM ${bomId} not found in NON CHAIN BOM` : "no ACTUAL NON CHAIN BOM ID",
+          design ? "layer weights typed under Costing inputs" : out ? null : bomId ? `BOM ${bomId} not found in NON CHAIN BOM` : "no ACTUAL NON CHAIN BOM ID and no layer weights under Costing inputs",
           // an RM without a rate would understate every price: keep the RM detail, store no totals
           ...(out && out.rm_detail.every(d => d.amount != null)
             ? [out.rm_cost, out.drum_cost, out.freight, out.ex_works, out.price_ex_gst, out.gst, out.price_incl_gst]

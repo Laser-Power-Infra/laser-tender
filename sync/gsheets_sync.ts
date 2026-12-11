@@ -42,8 +42,10 @@ export async function replaceTab(db: Db, sheetKey: string, tab: string, rows: { 
 }
 
 /** Read one tab as a 2-D grid of what people see in the sheet (FORMATTED_VALUE keeps dates as text, not serial numbers). */
-export async function fetchTab(token: string, spreadsheetId: string, tab: string): Promise<unknown[][]> {
-  const url = `https://sheets.googleapis.com/v4/spreadsheets/${spreadsheetId}/values/${encodeURIComponent(`'${tab}'`)}?valueRenderOption=FORMATTED_VALUE`;
+// exactNumbers: numbers as stored (AL-59 320.28), not as displayed (320); dates stay text.
+export async function fetchTab(token: string, spreadsheetId: string, tab: string, exactNumbers = false): Promise<unknown[][]> {
+  const render = exactNumbers ? "valueRenderOption=UNFORMATTED_VALUE&dateTimeRenderOption=FORMATTED_STRING" : "valueRenderOption=FORMATTED_VALUE";
+  const url = `https://sheets.googleapis.com/v4/spreadsheets/${spreadsheetId}/values/${encodeURIComponent(`'${tab}'`)}?${render}`;
   const res = await fetch(url, { headers: { Authorization: `Bearer ${token}` } });
   if (!res.ok) throw new Error(`Google Sheets ${res.status}: ${(await res.text()).slice(0, 300)}`);
   return ((await res.json()).values ?? []) as unknown[][];
@@ -66,7 +68,7 @@ export async function runGsheetsSync(db: Db, want = 'all'): Promise<{ tabs: numb
       const started = new Date();
       const job = `gsheets:${s.key}:${tab.name}`;
       try {
-        const n = await replaceTab(db, s.key, tab.name, rowsToSnapshot(await fetchTab(token, s.spreadsheetId, tab.name), tab.headerRow ?? 1, tab.allColumns === true));
+        const n = await replaceTab(db, s.key, tab.name, rowsToSnapshot(await fetchTab(token, s.spreadsheetId, tab.name, tab.exactNumbers === true), tab.headerRow ?? 1, tab.allColumns === true));
         await db.query('INSERT INTO sync_log(job,started_at,finished_at,ok,rows_read,rows_written) VALUES ($1,$2,now(),true,$3,$3)', [job, started, n]);
         console.log(`[${s.key}/${tab.name}] ${n} rows`);
         tabs++;

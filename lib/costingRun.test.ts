@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { PGlite } from '@electric-sql/pglite';
 import type { Db } from '../sync/lib.ts';
 import { schemaSql } from '../sync/env.ts';
-import { draftCosting, readCostingRuns, NO_CONSUMPTION } from './costingRun.ts';
+import { draftCosting, readCostingRuns, saveTypedInputs, NO_CONSUMPTION } from './costingRun.ts';
 
 // One PGlite for the whole file, schema reset per test (several instances crash V8 here).
 let pglite: PGlite | undefined;
@@ -54,10 +54,10 @@ test('draft run: BOM item gets rm_detail with source + formula, item without BOM
   // XLPE CCV-TR has no rate: the RM detail is kept but no (understated) totals are stored
   assert.deepEqual([a.rm_cost, a.ex_works, a.price_ex_gst, a.price_incl_gst], [null, null, null, null]);
   const w = a.warnings.join('\n');
-  for (const re of [/XLPE CCV-TR: no rate/, /RM cost incomplete/, /Special VA % 0.02 NOT applied: no DVG approval/, /markup chain as the costing template/, /extra consumption 0%/, /Q10.*freight 25000 NOT applied/, /drum cost per unit = 0: item FA1300213 not in STD DRUM MAP/, /blank % column\(s\) taken as 0: ttr/, /delivery location not recorded: freight not costed - hold the offer/])
+  for (const re of [/XLPE CCV-TR: no rate/, /RM cost incomplete/, /Special VA % 0.02 NOT applied: no DVG approval/, /markup chain as the costing template/, /FLAG: blank % taken as 0: ttr, extra - enter them under Costing inputs/, /Q10.*freight 25000 NOT applied/, /drum cost per unit = 0: item FA1300213 not in STD DRUM MAP/, /delivery location not recorded: freight not costed - hold the offer/])
     assert.match(w, re);
 
-  assert.deepEqual([b.it_code, b.bom_match_note, b.rm.length], ['IT002', 'no ACTUAL NON CHAIN BOM ID', 0]);
+  assert.deepEqual([b.it_code, b.bom_match_note, b.rm.length], ['IT002', 'no ACTUAL NON CHAIN BOM ID and no layer weights under Costing inputs', 0]);
   assert.deepEqual([b.rm_cost, b.ex_works, b.price_ex_gst, b.price_incl_gst], [null, null, null, null]);
   assert.deepEqual(b.warnings, [NO_CONSUMPTION]);
   assert.ok(res.warnings.includes(`IT002: ${NO_CONSUMPTION}`));
@@ -87,11 +87,38 @@ test('second call makes revision 2; PV uses the item base date; approved special
   const a = runs[0].items[0];
   assert.deepEqual([Number(a.rm[0].rate), a.rm[0].rate_date], [340, '2026-11-23']);
   // every RM rated: 2616 x 340 + 10 x 132 + 717 x 100 = 962460; drum 2724 x 1000 / 500 = 5448 per km (as in Touhid's old costings)
-  // cost 967908 x (1 + 0.05 mfg + 0.10 profit + 0.02 approved VA) = 1132452.36; x (1 + 0.01 interest) = 1143776.88
+  // cost 967908 x (1 + 0.05 mfg + 0.10 profit + 0.02 approved VA) = 1132452.36; x (1 + 0.01 interest) = 1143776.88, rounded to Rs 10
   assert.equal(Number(a.rm_cost), 962460);
   assert.deepEqual([Number(a.drum_cost), Number(a.freight)], [5448, 0]);
-  assert.equal(Number(a.ex_works), 1143776.88);
+  assert.equal(Number(a.ex_works), 1143780);
   assert.match(a.warnings.join('\n'), /drum cost\/km 5448 = drum MD0100066 Rs 2724 x 1000 \/ std length 500 m/);
   assert.deepEqual((await readCostingRuns(db, 'id', runs[1].id)).map(r => r.revision), [1]);
   await assert.rejects(draftCosting(db, 'ENQ-404', 'a@x', '2026-11-24'), /No live items/);
+});
+
+test("typed layer weights + % reproduce Touhid's Costing_22401 (EXW 159,720 / incl GST 188,469.60)", async () => {
+  const db = await freshDb();
+  await db.query(`INSERT INTO enquiry (docket_no) VALUES ('ENQ-22401-25-26')`);
+  const id = (await db.query(`INSERT INTO enquiry_item (docket_no, propose_erp_item, qty, unit, gst_pct, mfg_pct, base_date, destination_pin_code)
+    VALUES ('ENQ-22401-25-26', 'COVERED CONDUCTOR - 1 CORE x 100 SQ. MM. (AAAC) - 11KV@FA2900004', 50, 'KMS', 0.18, 0.15, '2026-12-09', NULL) RETURNING id::text`)).rows[0].id;
+  // DAILY RM RATES on 9 Dec 2026 as stored in Circulars (AL-59 shows as 320 but is 320.28)
+  await db.query(`INSERT INTO rm_rate (rate_date, rm_name, rate, source_tab) VALUES
+    ('2026-12-09', 'AL-59', 320.28, 'DAILY RM RATES'), ('2026-12-09', 'Extruded Semiconductive', 235, 'DAILY RM RATES'), ('2026-12-09', 'HT-XLPE', 171, 'DAILY RM RATES'),
+    ('2026-12-09', 'UV & Track Resistant XLPE', 270, 'DAILY RM RATES'), ('2026-12-09', 'Water Tight Compound', 190, 'DAILY RM RATES'),
+    ('2026-12-10', 'AL-59', 999, 'DAILY RM RATES')`);
+  await saveTypedInputs(db, id, {
+    layers: [{ rm_name: 'AL-59', kg: 273 }, { rm_name: 'Extruded Semiconductive', kg: 46 }, { rm_name: 'HT-XLPE', kg: 58 }, { rm_name: 'UV & Track Resistant XLPE', kg: 74 }, { rm_name: 'Water Tight Compound', kg: 16 }],
+    pct: { intt: 0.02, insp: 0.005, prof: 0, ttr: 0, extra: 0 }, drum_per_km: '4313' }, 'admin@x');
+  await assert.rejects(saveTypedInputs(db, id, { layers: [{ rm_name: 'AL-59', kg: -1 }], pct: {}, drum_per_km: null }, 'a'), /above 0/);
+  await assert.rejects(saveTypedInputs(db, id, { layers: [], pct: { mfg: 15 }, drum_per_km: null }, 'a'), /between 0 and 100/);
+
+  await draftCosting(db, 'ENQ-22401-25-26', 'a@x', '2026-12-09');
+  const [it] = (await readCostingRuns(db, 'docket_no', 'ENQ-22401-25-26'))[0].items;
+  assert.deepEqual([Number(it.rm_cost), Number(it.drum_cost), Number(it.ex_works), Number(it.price_incl_gst)], [131184.44, 4313, 159720, 188469.6]);
+  assert.equal(it.bom_id, null);
+  assert.equal(it.rm[0].consumption_source, 'TYPED_LAYERS');
+  const w = it.warnings.join('\n');
+  for (const re of [/rates from DAILY RM RATES/, /layer weights \(kg\/km\) typed under Costing inputs by admin@x/, /drum cost\/km 4313 typed/, /override the item list\): .*intt/])
+    assert.match(w, re);
+  assert.doesNotMatch(w, /FLAG: blank/);
 });

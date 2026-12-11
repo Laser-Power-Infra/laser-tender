@@ -37,7 +37,9 @@
       "tabs": [
         {
           "name": "DAILY RM RATES",
-          "headerRow": 1
+          "headerRow": 1,
+          "exactNumbers": true,
+          "_exact": "rates as stored (AL-59 320.28 on 9 Dec 2026), not the 0-decimal display: Touhid's costings use the stored value"
         },
         {
           "name": "DAILY MKT CP",

@@ -1,8 +1,10 @@
 "use client";
 import React, { useCallback, useEffect, useState } from "react";
 import { useParams } from "next/navigation";
-import { getCostingRuns, runDraftCosting } from "@/actions/costing";
+import { useSession } from "next-auth/react";
+import { getCostingInputs, getCostingRuns, runDraftCosting, type CostingInputItem } from "@/actions/costing";
 import type { CostingRunView } from "@/lib/costingRun";
+import { CostingInputsForm } from "@/components/CostingInputsForm";
 
 // Same text as DRAFT_BANNER in lib/costingRun (type-only import above keeps the server code out of the client bundle).
 const DRAFT_BANNER = "DRAFT for Touhid's review — profit, TTR, special VA and freight are NOT verified against his sheets";
@@ -18,11 +20,15 @@ const CostingPage: React.FC = () => {
   const [loading, setLoading] = useState(true);
   const [running, setRunning] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const isAdmin = useSession().data?.user.role === "ADMIN";
+  const [inputs, setInputs] = useState<{ items: CostingInputItem[]; rmNames: string[] } | null>(null);
 
   const load = useCallback(async () => {
-    const res = await getCostingRuns(docket);
+    const [res, inp] = await Promise.all([getCostingRuns(docket), getCostingInputs(docket)]);
     setRuns(res.data);
+    setInputs(inp.success ? { items: inp.items, rmNames: inp.rmNames } : null);
     if (!res.success) setError(res.error ?? "Failed to load costing runs");
+    else if (!inp.success) setError(inp.error ?? "Failed to load costing inputs");
     setLoading(false);
   }, [docket]);
   useEffect(() => { load(); }, [load]);
@@ -57,6 +63,7 @@ const CostingPage: React.FC = () => {
         </div>
         {error && <div role="alert" className="smartsheet-error-code mb-4 shrink-0">{error}</div>}
         {loading && <p className="smartsheet-state-title">Loading costing runs...</p>}
+        {isAdmin && inputs && <CostingInputsForm items={inputs.items} rmNames={inputs.rmNames} />}
         {!loading && runs.length === 0 && <p className="smartsheet-state-title">No costing run for this docket yet.</p>}
 
         {runs.map(run => (

@@ -15,8 +15,9 @@ function evaluate(ws: XLSX.WorkSheet, ref: string): number {
   const js = cell.f
     .replace(/SUMPRODUCT\(([$A-Z0-9]+):([$A-Z0-9]+),([$A-Z0-9]+):([$A-Z0-9]+)\)/g, (_: string, a: string, b: string, c: string, d: string) => {
       const x = range(a, b), y = range(c, d); return `(${x.map((r, i) => `${evaluate(ws, r)}*${evaluate(ws, y[i])}`).join('+')})`; })
-    .replace(/\$?([A-Z]+)\$?(\d+)/g, (_: string, c: string, r: string) => `(${evaluate(ws, c + r)})`);
-  return Function(`return ${js}`)();
+    .replace(/\$?([A-Z]+)\$?(\d+)/g, (_: string, c: string, r: string) => `(${evaluate(ws, c + r)})`)
+    .replace(/\bROUND\(/g, 'round(');
+  return Function('round', `return ${js}`)((x: number, n: number) => Math.round(x * 10 ** n) / 10 ** n);
 }
 
 test('costing export: template layout, and its formulas give the engine numbers', () => {
