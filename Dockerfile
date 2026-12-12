@@ -41,10 +41,6 @@ RUN npx prisma generate
 RUN --mount=type=cache,target=/app/.next/cache \
     npm run build
 
-# AFTER (🟢 Add Next.js build cache mount):
-RUN --mount=type=cache,target=/app/.next/cache \
-    npm run build
-
 
 # stage 3
 FROM node:${NODE_VERSION} AS stage3
