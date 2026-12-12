@@ -41,7 +41,8 @@ const pool = new pg.Pool({ connectionString, max: 5, connectionTimeoutMillis: 15
 const client = new PrismaClient({ adapter: new PrismaPg(pool) });
 
 const categories = ["null", "tender", "budgetary", "purchase"];
-const assignees = ["PRITIKANA", "RITWICK", "TASHMITA", "AKASH"];
+const assignees = (await pool.query("SELECT name FROM tender_assignee ORDER BY name")).rows.map((r) => r.name);
+if (assignees.length === 0) throw new Error("No assignees configured (table tender_assignee is empty)");
 const accountHolders = ["PUJA AGARWAL", "SK TOUHID ALAM"];
 const classify = (value) => {
   const normalized = value?.trim().toLowerCase() ?? "";

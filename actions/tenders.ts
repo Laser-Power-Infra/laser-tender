@@ -5,9 +5,9 @@ import { DatabaseSmartsheetService } from "@/services/databaseSmartsheetService"
 import { decryptStoredPath, isPlainUrl } from "@/services/costingFileFinder.mjs";
 import { publishTenderParsingTask } from "@/lib/tenderQueue";
 import { syncSmartsheetToDb } from "@/lib/smartsheet-sync";
-import { prisma } from "@/lib/prisma";
+import { pool, prisma } from "@/lib/prisma";
 import { requireUser } from "@/lib/auth";
-import { applyTenderAllocationPlan, createTenderAllocationPlan, type TenderAllocationPlan } from "@/lib/tenderAllocation";
+import { applyTenderAllocationPlan, createTenderAllocationPlan, readAssigneeNames, type TenderAllocationPlan } from "@/lib/tenderAllocation";
 
 export interface TenderActionResponse<T = unknown> {
   success: boolean;
@@ -53,6 +53,12 @@ export async function allocateTenders(): Promise<TenderActionResponse> {
       error: err instanceof Error ? err.message : "Failed to allocate tenders.",
     };
   }
+}
+
+/** Names for the "Allocated To" dropdown (table tender_assignee). */
+export async function getAssigneeNames(): Promise<string[]> {
+  await requireUser();
+  return readAssigneeNames(pool);
 }
 
 export async function getCostingScanRuns(limit = 15): Promise<TenderActionResponse> {

@@ -1,12 +1,18 @@
 import { pool, prisma } from "@/lib/prisma";
 import { ensureTenderRows } from "@/lib/enquiryRead";
+import type { Db } from "../sync/lib";
 
-export const TENDER_ALLOCATION_ASSIGNEES = ["PRITIKANA", "RITWICK", "TASHMITA", "AKASH"] as const;
 export const TENDER_ALLOCATION_ACCOUNT_HOLDERS = ["PUJA AGARWAL", "SK TOUHID ALAM"] as const;
 export const TENDER_ALLOCATION_CATEGORIES = ["null", "tender", "budgetary", "purchase"] as const;
 
 export type TenderAllocationCategory = (typeof TENDER_ALLOCATION_CATEGORIES)[number];
-export type TenderAllocationAssignee = (typeof TENDER_ALLOCATION_ASSIGNEES)[number];
+export type TenderAllocationAssignee = string;
+
+/** The people tenders are allocated to (table tender_assignee), in rotation order. */
+export async function readAssigneeNames(db: Db): Promise<string[]> {
+  const { rows } = await db.query(`SELECT name FROM tender_assignee ORDER BY name`);
+  return rows.map((r: { name: string }) => r.name);
+}
 
 export interface TenderAllocationRow {
   id: string;
@@ -27,6 +33,7 @@ export interface TenderAllocationAssignment {
 }
 
 export interface TenderAllocationPlan {
+  assignees: string[];
   totalMatched: number;
   totalUpdated: number;
   byCategory: Record<TenderAllocationCategory, { total: number; skipped: number } & Record<TenderAllocationAssignee, number>>;
@@ -42,11 +49,11 @@ export function classifyTenderPurchase(value: string | null): TenderAllocationCa
   return "null";
 }
 
-function emptyPlan(): TenderAllocationPlan["byCategory"] {
+function emptyPlan(assignees: string[]): TenderAllocationPlan["byCategory"] {
   return Object.fromEntries(TENDER_ALLOCATION_CATEGORIES.map((category) => [category, {
     total: 0,
     skipped: 0,
-    ...Object.fromEntries(TENDER_ALLOCATION_ASSIGNEES.map((assignee) => [assignee, 0])),
+    ...Object.fromEntries(assignees.map((assignee) => [assignee, 0])),
   }])) as TenderAllocationPlan["byCategory"];
 }
 
@@ -59,6 +66,8 @@ function compareDocket(a: TenderAllocationRow, b: TenderAllocationRow): number {
 const UNALLOCATED = [{ allocatedTo: null }, { allocatedTo: "" }];
 
 export async function createTenderAllocationPlan(): Promise<TenderAllocationPlan> {
+  const assignees = await readAssigneeNames(pool);
+  if (assignees.length === 0) throw new Error("No assignees configured (table tender_assignee is empty)");
   // The dashboard lists enquiries that may have no SmartsheetTender row yet: create those first, or they can never be allocated.
   await ensureTenderRows(pool, TENDER_ALLOCATION_ACCOUNT_HOLDERS);
   const rows = await prisma.smartsheetTender.findMany({
@@ -75,19 +84,19 @@ export async function createTenderAllocationPlan(): Promise<TenderAllocationPlan
   for (const row of rows) grouped.get(classifyTenderPurchase(row.tenderPurchase))!.push(row);
   for (const categoryRows of grouped.values()) categoryRows.sort(compareDocket);
 
-  const byCategory = emptyPlan();
+  const byCategory = emptyPlan(assignees);
   const assignments: TenderAllocationAssignment[] = [];
   // Continue the rotation where earlier runs stopped: restarting at 0 would hand
   // every small daily batch to the first names in the list.
   let assignmentIndex = await prisma.smartsheetTender.count({
-    where: { allocatedTo: { in: [...TENDER_ALLOCATION_ASSIGNEES] } },
+    where: { allocatedTo: { in: assignees } },
   });
 
   for (const category of TENDER_ALLOCATION_CATEGORIES) {
     const categoryRows = grouped.get(category)!;
     byCategory[category].total = categoryRows.length;
     for (const row of categoryRows) {
-      const assignee = TENDER_ALLOCATION_ASSIGNEES[assignmentIndex % TENDER_ALLOCATION_ASSIGNEES.length];
+      const assignee = assignees[assignmentIndex % assignees.length];
       assignmentIndex += 1;
       byCategory[category][assignee] += 1;
       assignments.push({
@@ -102,7 +111,7 @@ export async function createTenderAllocationPlan(): Promise<TenderAllocationPlan
     }
   }
 
-  return { totalMatched: rows.length, totalUpdated: 0, byCategory, rows: assignments };
+  return { assignees, totalMatched: rows.length, totalUpdated: 0, byCategory, rows: assignments };
 }
 
 export async function applyTenderAllocationPlan(
@@ -112,7 +121,7 @@ export async function applyTenderAllocationPlan(
 
   const updatedIds = new Set<string>();
   await prisma.$transaction(async (tx) => {
-    for (const assignee of TENDER_ALLOCATION_ASSIGNEES) {
+    for (const assignee of plan.assignees) {
       const assignments = plan.rows.filter((row) => row.after.allocatedTo === assignee);
       for (let offset = 0; offset < assignments.length; offset += 100) {
         const batch = assignments.slice(offset, offset + 100);

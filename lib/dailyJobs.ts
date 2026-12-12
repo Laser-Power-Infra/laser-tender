@@ -4,12 +4,7 @@ import { pool } from "@/lib/prisma";
 import { runGsheetsSync } from "@/sync/gsheets_sync";
 import { runSupplyHistorySync } from "@/sync/supply_history_sync";
 import { runLogisticsSync } from "@/sync/logistics_sync";
-import {
-  applyTenderAllocationPlan,
-  createTenderAllocationPlan,
-  TENDER_ALLOCATION_ASSIGNEES,
-  type TenderAllocationAssignee,
-} from "@/lib/tenderAllocation";
+import { applyTenderAllocationPlan, createTenderAllocationPlan } from "@/lib/tenderAllocation";
 
 // What the "Refresh Data" and "Allocate tender" buttons do, as one job: refresh
 // first, then allocate. Called by POST /api/scheduler/daily-refresh-allocate,
@@ -30,7 +25,8 @@ export interface DailyJobsResult {
     reason?: string;
     updated?: number;
     matched?: number;
-  } & Partial<Record<TenderAllocationAssignee, number>>;
+    perPerson?: Record<string, number>;
+  };
   sheets?: { status: "ok" | "partial" | "failed"; tabs?: number; failed?: string[]; reason?: string };
   supply?: { status: "ok" | "failed"; rows?: number; certificates?: number; reason?: string };
   logistics?: { status: "ok" | "partial" | "failed"; tables?: number; failed?: string[]; reason?: string };
@@ -115,19 +111,19 @@ export async function runDailyRefreshAndAllocate(
     } else {
       try {
         const plan = await applyTenderAllocationPlan(await createTenderAllocationPlan());
-        const perPerson = Object.fromEntries(TENDER_ALLOCATION_ASSIGNEES.map((assignee) => [
+        const perPerson = Object.fromEntries(plan.assignees.map((assignee) => [
           assignee,
           Object.values(plan.byCategory).reduce((sum, bucket) => sum + bucket[assignee], 0),
-        ])) as Record<TenderAllocationAssignee, number>;
+        ]));
         result.allocate = {
           status: "ok",
           updated: plan.totalUpdated,
           matched: plan.totalMatched,
-          ...perPerson,
+          perPerson,
         };
         console.log(
           `[DailyJobs] Allocation done: ${plan.totalUpdated} of ${plan.totalMatched} unallocated tenders assigned ` +
-            `(${TENDER_ALLOCATION_ASSIGNEES.map((assignee) => `${assignee} ${perPerson[assignee]}`).join(", ")})`,
+            `(${plan.assignees.map((assignee) => `${assignee} ${perPerson[assignee]}`).join(", ")})`,
         );
       } catch (err) {
         allocationFailed = true;

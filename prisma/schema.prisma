@@ -640,6 +640,14 @@ model SyncLog {
   @@map("sync_log")
 }
 
+// People tenders are allocated to; phone (digits with country code) gets the WhatsApp status reminder.
+model TenderAssignee {
+  name  String  @id
+  phone String?
+
+  @@map("tender_assignee")
+}
+
 model AppSetting {
   key   String @id
   value String

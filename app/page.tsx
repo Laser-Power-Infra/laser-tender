@@ -23,6 +23,7 @@ import {
   updateTenderLostStillScope,
   getCostingScanRuns,
   allocateTenders,
+  getAssigneeNames,
 } from "@/actions/tenders";
 
 type SortField = keyof SmartsheetTender;
@@ -187,6 +188,11 @@ const TenderDashboardPage: React.FC = () => {
 
   const [savingAllocated, setSavingAllocated] = useState<Record<string, boolean>>({});
   const [allocatedToOverrides, setAllocatedToOverrides] = useState<Record<string, string | null>>({});
+  // "Allocated To" dropdown choices come from the tender_assignee table.
+  const [assigneeNames, setAssigneeNames] = useState<string[]>([]);
+  useEffect(() => {
+    getAssigneeNames().then(setAssigneeNames).catch((err) => console.error("Failed to load assignees:", err));
+  }, []);
 
   // Inline editing state for Status
   const [editingStatus, setEditingStatus] = useState<string | null>(null);
@@ -1684,8 +1690,8 @@ const TenderDashboardPage: React.FC = () => {
                                       title={isAssigned ? "Assignment is permanent" : "Select an assignee"}
                                     >
                                       <option value="">Select assignee</option>
-                                      {assignedTo && splitNames(assignedTo).length > 1 && <option value={assignedTo}>{assignedTo}</option>}
-                                      {allocatedToCounts.map(({ name }) => <option key={name} value={name}>{name}</option>)}
+                                      {assignedTo && !assigneeNames.includes(assignedTo) && <option value={assignedTo}>{assignedTo}</option>}
+                                      {assigneeNames.map((name) => <option key={name} value={name}>{name}</option>)}
                                     </select>
                                     {savingAllocated[row.docketNumber || ""] && (
                                       <span style={{ fontSize: 10, color: "#999" }}>...</span>
@@ -2160,7 +2166,7 @@ const TenderDashboardPage: React.FC = () => {
             savingEmailSubject={selectedTender.docketNumber ? !!savingEmailSubject[selectedTender.docketNumber] : false}
             savingReverseAuction={selectedTender.docketNumber ? !!savingReverseAuction[selectedTender.docketNumber] : false}
             savingLostStillScope={selectedTender.docketNumber ? !!savingLostStillScope[selectedTender.docketNumber] : false}
-            allocatedToOptions={allocatedToCounts.map(({ name }) => name)}
+            allocatedToOptions={assigneeNames}
             onSaveAllocatedTo={val => {
               if (selectedTender.docketNumber) handleAssignAllocatedTo(selectedTender.docketNumber, val);
             }}

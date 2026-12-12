@@ -40,6 +40,33 @@ async function publishToQueue(
   }
 }
 
+/** Envelope of the notification-service (../notification-service/notifier/envelope.py); extra fields are rejected there. */
+export type WhatsAppNotification = {
+  id: string;
+  version: 1;
+  notification_platform: "whatsapp";
+  type: "whatsapp_text";
+  recipient: { to: string };
+  text: string;
+};
+
+// The notification-service consumes exchange "notifications" (topic). Not its queue:
+// that is a quorum queue, and declaring it with other arguments fails.
+export async function publishNotification(payload: WhatsAppNotification): Promise<boolean> {
+  const ch = await getChannel();
+  if (!ch) return false;
+  try {
+    await ch.assertExchange("notifications", "topic", { durable: true });
+    return ch.publish("notifications", payload.notification_platform, Buffer.from(JSON.stringify(payload)), {
+      persistent: true,
+      contentType: "application/json",
+    });
+  } catch (err) {
+    console.error("[RabbitMQ] Failed to publish notification:", err);
+    return false;
+  }
+}
+
 export async function publishTenderParsingTask(
   payload: CostingAttachmentParsingPayload
 ): Promise<boolean> {
