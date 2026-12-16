@@ -2,7 +2,7 @@
 // Both are filled by the daily job; the page and the daily history (sync/logistics_sync.ts) use these same functions.
 import type { Db } from '../sync/lib.ts';
 import type { SfgRow } from './sfgApi.ts';
-import { readyToShip, preplan, bookingDeadlines, scheduleOverdue, holidays, requisitions, planning, requisitionsByDi, addDays, type Requisition, type ReadyRow } from './logistics.ts';
+import { readyToShip, preplan, bookingDeadlines, scheduleOverdue, holidays, requisitions, planning, requisitionsByDi, auctionList, addDays, type Requisition, type ReadyRow } from './logistics.ts';
 
 export const ERP_TABLES = ['oracle_open_contract', 'oracle_balance_inv_ag_di', 'oracle_balance_di_ag_ic', 'oracle_open_mc', 'oracle_hr_holiday', 'oracle_last_3_month_sale'] as const;
 export type ErpTable = (typeof ERP_TABLES)[number];
@@ -20,6 +20,12 @@ async function sheetRequisitions(db: Db): Promise<Requisition[] | null> {
   const tab = (t: string) => rows.filter(r => r.tab_name === t).map(r => r.data);
   const merge = tab('MERGE ALL REQUIREMENT');
   return merge.length ? requisitions(merge, tab('REQ VS FREIGHT ORDER')) : null;
+}
+
+/** The Auction page. Not in VIEWS: it is a work list, not saved into logistics_history. null = the bulk upload tab is not synced yet. */
+export async function auctionRows(db: Db, today: string) {
+  const { rows } = await db.query("SELECT data FROM sheet_snapshot WHERE sheet_key = 'TRUCK_REQ' AND tab_name = 'PENDING & BULK UPLOAD REQUISITION' ORDER BY row_no");
+  return rows.length ? auctionList(rows.map(r => r.data), (await sheetRequisitions(db)) ?? [], today) : null;
 }
 
 export const VIEWS = {

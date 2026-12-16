@@ -2,7 +2,9 @@
 // erp_snapshot (ERP copy) and sheet_snapshot (truck requirement sheet), both refreshed by the daily job (sync/logistics_sync.ts).
 import Link from "next/link";
 import { pool } from "@/lib/prisma";
-import { VIEWS, gapHistory, lastLogisticsSync } from "@/lib/logisticsData";
+import { VIEWS, auctionRows, gapHistory, lastLogisticsSync } from "@/lib/logisticsData";
+import { BULK_HEADERS } from "@/lib/logistics";
+import { BulkUploadButtons } from "@/components/BulkUploadButtons";
 import { PAGES } from "@/lib/pages";
 import { FilterTable, type FilterTableRow } from "@/components/FilterTable";
 
@@ -21,6 +23,15 @@ const TABS = {
     cols: ["Company", "REQ NO", "Requirement date", "Urgency", "Loading", "Unloading", "Trucks", "Truck type", "Approx weight (MT)", "Items", "Drums", "ERP DI no", "Party", "Requisition by"],
     load: async (today: string): Promise<Cell[][]> => (await VIEWS.planning(pool, today))
       .map(r => [r.company, r.reqNo, r.reqDateText, r.urgency, r.loading, r.unloading, r.trucks, r.truckType, r.weightMt, r.items, r.drums, r.diNos.join(", "), r.party, r.requisitionBy]),
+  },
+  auction: {
+    title: "To post on SuperProcure: pending, no FO",
+    cols: ["Account", "Check", "Company", "REQ NO", ...BULK_HEADERS],
+    load: async (today: string): Promise<Cell[][]> => {
+      const rows = await auctionRows(pool, today);
+      if (!rows) throw Object.assign(new Error("bulk upload tab not synced"), { code: "NOSYNC" });
+      return rows.map(r => [r.account, r.check, r.company, r.reqNo, ...r.cells]);
+    },
   },
   preplan: {
     title: "Inspected, DI not yet made (tentative)",
@@ -70,7 +81,8 @@ export default async function LogisticsPage({ searchParams }: { searchParams: Pr
       if (!rows.length) problem = "Nothing pending.";
     }
   } catch (err) {
-    if ((err as { code?: string })?.code === "42P01") problem = "Not available yet: the logistics tables are not deployed in this database.";
+    if ((err as { code?: string })?.code === "NOSYNC") problem = "The bulk upload tab is not synced yet: run npm run sync:gsheets -- --sheet TRUCK_REQ, then reload this page.";
+    else if ((err as { code?: string })?.code === "42P01") problem = "Not available yet: the logistics tables are not deployed in this database.";
     else { console.error("[Logistics] Error:", err); problem = "This page could not be loaded. Please try again."; }
   }
   const freshness = synced ? `last synced ${synced.toLocaleString("en-IN", { timeZone: "Asia/Kolkata", dateStyle: "medium", timeStyle: "short" })}` : "";
@@ -95,7 +107,10 @@ export default async function LogisticsPage({ searchParams }: { searchParams: Pr
               <div className="smartsheet-state-wrapper"><p className="smartsheet-state-title" role="status">{problem}</p></div>
             </div>
           ) : (
-            <FilterTable key={key} title={tab.title} badge={`${NOTE} · ${freshness}`} cols={tab.cols.map(label => ({ label }))} rows={rows} />
+            <>
+              {key === "auction" && <BulkUploadButtons headers={[...BULK_HEADERS]} rows={rows.map(r => r.text)} />}
+              <FilterTable key={key} title={tab.title} badge={`${NOTE} · ${freshness}`} cols={tab.cols.map(label => ({ label }))} rows={rows} />
+            </>
           )}
         </main>
       </div>

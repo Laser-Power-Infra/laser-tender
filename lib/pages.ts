@@ -109,6 +109,8 @@ export const PAGES: Page[] = [
     summary: 'DIs made but not yet invoiced: who books the truck, the requisition and FO for each, and gaps where Laser must book but no requisition or FO exists.' },
   { label: 'Planning', group: 'Logistics', href: '/logistics?tab=planning',
     summary: 'Truck requisitions to plan today: pending, no freight order yet, needed by tomorrow or earlier. From the truck requirement sheet.' },
+  { label: 'Auction', group: 'Logistics', href: '/logistics?tab=auction',
+    summary: 'Pending requisitions to post on SuperProcure, by account, with missing details flagged and a bulk upload file for each account.' },
   { label: 'Pre-planning', group: 'Logistics', href: '/logistics?tab=preplan',
     summary: 'Inspected stock with no DI yet: trucks to plan ahead before the DI arrives. Tentative. From the ERP copy.' },
   { label: 'Booking deadlines', group: 'Logistics', href: '/logistics?tab=deadlines',

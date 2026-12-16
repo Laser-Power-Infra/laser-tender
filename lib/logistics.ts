@@ -175,3 +175,32 @@ export function scheduleOverdue(contracts: SfgRow[], today: string, sales: SfgRo
       lastInvoice: l?.inv || "none in 3 months", lastDi: l?.di || "none in 3 months" };
   }).sort((a, b) => a.party.localeCompare(b.party) || a.daysPast - b.daysPast);
 }
+
+/** The SuperProcure bulk upload columns, exactly as headed in the truck sheet tab PENDING & BULK UPLOAD REQUISITION (A to M). */
+export const BULK_HEADERS = ["Loading", "Unloading", "ProductName", "VehicleType", "APPROX MATERIAL WAIT(MT)", "VehiclesRequired", "Notes",
+  "Drum Type & Number of Drums", "Weight Per Drums", "Types", "CeilingPrice", "Minimal Decremental Value", "REQUIREMENT DATE"] as const;
+/** Without these a row is kept out of the upload file. */
+const BULK_REQUIRED = ["Loading", "Unloading", "VehicleType", "VehiclesRequired", "Notes", "REQUIREMENT DATE"];
+
+/** UIC and GM Dalui ("GM Deloy") post from their own SuperProcure accounts; every other company from Laser's. */
+export const superProcureAccount = (company: string) => (/\bUIC\b/i.test(company) ? "UIC" : /deloy|dalui|\bGMD\b/i.test(company) ? "GM Deloy" : "Laser Power & Infra");
+
+export interface AuctionRow { account: string; check: string; company: string; reqNo: string; cells: string[] }
+/** Requisitions waiting to be posted for auction: rows of the bulk upload tab that are still pending and have no FO.
+ *  check = "Ready", "Ready (date passed)" or "Missing: ..." (the last is left out of the upload file). */
+export function auctionList(bulk: SheetRow[], reqs: Requisition[], today: string): AuctionRow[] {
+  const byReq = new Map(reqs.map(r => [r.reqNo, r]));
+  return bulk.map(cols).flatMap(c => {
+    const reqNo = (c["REQ NO"] ?? "").trim(), r = byReq.get(reqNo);
+    const status = (c["CANCELLATION STATUS"] ?? "").trim().toUpperCase() || r?.status;
+    if (!reqNo || status !== "PENDING" || r?.fo) return [];
+    const company = r?.company || (c.col_24 ?? "");
+    const cells = BULK_HEADERS.map(h => (c[h] ?? "").trim());
+    const missing = BULK_REQUIRED.filter(h => !cells[BULK_HEADERS.indexOf(h as (typeof BULK_HEADERS)[number])]);
+    const date = parseDmy(c["REQUIREMENT DATE"]);
+    if (!date && !missing.includes("REQUIREMENT DATE")) missing.push("readable REQUIREMENT DATE");
+    const check = missing.length ? `Missing: ${missing.join(", ")}` : date < today ? "Ready (date passed)" : "Ready";
+    return [{ account: superProcureAccount(company), check, company, reqNo, cells, date }];
+  }).sort((a, b) => a.account.localeCompare(b.account) || a.date.localeCompare(b.date))
+    .map(({ date: _date, ...row }) => row);
+}

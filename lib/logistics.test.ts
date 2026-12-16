@@ -109,3 +109,18 @@ test('ready to ship joins the DI to its contract terms; pre-plan goes through th
     [{ VRNO: 'L1', SLNO: '1', CONTRACT_VRNO: 'S1' }], contracts);
   assert.deepEqual(p.map(x => [x.contract, x.who, x.inspectionDate]), [['S1', 'Laser', '2026-11-20']]);
 });
+
+test('auction list: pending without FO, account, missing details', async () => {
+  const { auctionList, requisitions, superProcureAccount, BULK_HEADERS } = await import('./logistics.ts');
+  assert.equal(superProcureAccount('GM Deloy & Sons Pvt Ltd'), 'GM Deloy');
+  assert.equal(superProcureAccount('UIC SALE TRUCK REQUIREMENT'), 'UIC');
+  assert.equal(superProcureAccount('LASER MFG SALE'), 'Laser Power & Infra');
+  const row = (reqNo: string, over: Record<string, string> = {}) => ({ Loading: 'A', Unloading: 'B', VehicleType: 'Truck-9MT\n', VehiclesRequired: '1',
+    Notes: 'n', 'REQUIREMENT DATE': '17-Dec-2026', 'REQ NO': reqNo, 'CANCELLATION STATUS': 'PENDING', col_24: 'LASER MFG SALE', ...over });
+  const reqs = requisitions([{ col_1: 'LASER MFG SALE', 'REQ NO': 'LP_S-3', 'CANCELLATION STATUS': 'PENDING', 'FO NO': 'FR1' }], []);
+  const list = auctionList([row('LP_S-1'), row('LP_S-2', { Unloading: '' }), row('LP_S-3'), row('LP_S-4', { 'CANCELLATION STATUS': 'CANCEL' }),
+    row('LP_S-5', { 'REQUIREMENT DATE': '15-Dec-2026' })], reqs, '2026-12-16');
+  assert.deepEqual(list.map(r => [r.reqNo, r.check]), [['LP_S-5', 'Ready (date passed)'], ['LP_S-1', 'Ready'], ['LP_S-2', 'Missing: Unloading']]);
+  assert.equal(list[0].cells.length, BULK_HEADERS.length);
+  assert.equal(list[0].cells[3], 'Truck-9MT');
+});

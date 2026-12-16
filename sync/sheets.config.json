@@ -299,7 +299,7 @@
     {
       "key": "TRUCK_REQ",
       "spreadsheetId": "1t-gcDToJK3tAk66RkdGIyQoxR8TnKG3LURNsp_hZLCw",
-      "_note": "LASER POWER TRUCK REQUIREMENT DUPLICATE, shared 4 Dec 2026. Logistics guides 00/01 (Puja, 1 Dec 2026). Read only: the app never writes back. Not synced: FALSE ENQUIRY, PENDING & BULK UPLOAD REQUISITION, REQ NO CONSO, JOB MASTER, CO MASTER, DI DATA (stale, last rows Nov 2025).",
+      "_note": "LASER POWER TRUCK REQUIREMENT DUPLICATE, shared 4 Dec 2026. Logistics guides 00/01 (Puja, 1 Dec 2026). Read only: the app never writes back. Not synced: FALSE ENQUIRY, REQ NO CONSO, JOB MASTER, CO MASTER, DI DATA (stale, last rows Nov 2025).",
       "tabs": [
         {
           "name": "MERGE ALL REQUIREMENT",
@@ -310,6 +310,11 @@
           "name": "REQ VS FREIGHT ORDER",
           "headerRow": 1,
           "_note": "checked live 4 Dec 2026: first column (header 'b') = REQ NO; FO NO, ALL TRUCK PLACED, TP NAME"
+        },
+        {
+          "name": "PENDING & BULK UPLOAD REQUISITION",
+          "headerRow": 1,
+          "_note": "read 16 Dec 2026: columns A to M are the SuperProcure bulk upload columns; then REQ NO, ERP DI NO, company (blank header, col_24), contacts, CANCELLATION STATUS. Used by the Auction page."
         },
         {
           "name": "FO NO VS TRUCK NO",
