@@ -2,13 +2,13 @@
 import type { Metadata } from "next";
 import { prisma } from "@/lib/prisma";
 import { getSessionUser } from "@/lib/auth";
-import { setAccessAction } from "@/actions/people";
+import { setAccessAction, setAdminAction } from "@/actions/people";
 import { FilterTable } from "@/components/FilterTable";
 
 export const metadata: Metadata = { title: "People" };
 export const dynamic = "force-dynamic";
 
-const ERRORS: Record<string, string> = { self: "You cannot take away your own access.", gone: "That account is no longer there." };
+const ERRORS: Record<string, string> = { self: "You cannot change your own access or role.", gone: "That account is no longer there." };
 const ROLE = { ADMIN: "Admin", USER: "User", ASSET: "Asset pages only" };
 const day = (d: Date) => d.toLocaleDateString("en-GB", { day: "2-digit", month: "short", year: "numeric", timeZone: "Asia/Kolkata" });
 
@@ -30,10 +30,14 @@ export default async function PeoplePage({ searchParams }: { searchParams: Promi
           return {
             text,
             cells: [...text.slice(0, 5), p.id === user.id ? "You" : (
-              <form key="change" action={setAccessAction}>
+              <span key="change" style={{ display: "flex", gap: 8 }}><form action={setAccessAction}>
                 <input type="hidden" name="id" value={p.id} />
                 <button type="submit" name="access" value={p.active ? "take" : "give"} className="smartsheet-page-btn" aria-label={`${p.active ? "Remove" : "Give"} access: ${p.email}`}>{p.active ? "Remove access" : "Give access"}</button>
               </form>
+              {p.active && <form action={setAdminAction}>
+                <input type="hidden" name="id" value={p.id} />
+                <button type="submit" name="admin" value={p.role === "ADMIN" ? "remove" : "make"} className="smartsheet-page-btn" aria-label={`${p.role === "ADMIN" ? "Remove admin" : "Make admin"}: ${p.email}`}>{p.role === "ADMIN" ? "Remove admin" : "Make admin"}</button>
+              </form>}</span>
             )],
           };
         })} />
