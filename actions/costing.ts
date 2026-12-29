@@ -25,6 +25,7 @@ export async function runDraftCosting(docketNo: string): Promise<{ success: bool
 }
 
 export async function getCostingRuns(docketNo: string): Promise<{ success: boolean; data: CostingRunView[]; error?: string }> {
+  await requireUser();
   try {
     return { success: true, data: await readCostingRuns(pool, "docket_no", docketNo.trim()) };
   } catch (err) {
@@ -77,6 +78,7 @@ export async function saveCostingInputs(itemId: string, v: Omit<TypedInputs, "up
 }
 
 export async function getProfitBands(): Promise<Bands> {
+  await requireUser();
   try { return await readBands(pool); } catch { return DEFAULT_BANDS; }
 }
 

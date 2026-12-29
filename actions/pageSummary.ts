@@ -7,6 +7,7 @@ import { readPageSummaries, savePageSummary } from "@/lib/pageSummary";
 
 /** Saved hover summaries for the navigation. Never fails the page: on any error the drafts in lib/pages.ts show. */
 export async function getPageSummariesAction(): Promise<Record<string, string>> {
+  await requireUser();
   try {
     return await readPageSummaries(pool);
   } catch (err) {

@@ -22,6 +22,7 @@ export interface TenderActionResponse<T = unknown> {
 }
 
 export async function getSmartsheetTenders(): Promise<TenderActionResponse> {
+  await requireUser();
   try {
     const data = await DatabaseSmartsheetService.getAllSmartsheetTenders();
     return { success: true, data };
@@ -62,6 +63,7 @@ export async function getAssigneeNames(): Promise<string[]> {
 }
 
 export async function getCostingScanRuns(limit = 15): Promise<TenderActionResponse> {
+  await requireUser();
   try {
     const runs = await prisma.costingScanRun.findMany({
       orderBy: { startedAt: "desc" },
