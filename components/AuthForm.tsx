@@ -12,7 +12,7 @@ function safeCallbackUrl(url?: string): string {
 
 function authErrorMessage(code?: string): string | null {
   if (!code) return null;
-  if (code === "AccessDenied") return "Your Google account has no access. Ask an admin to add your email.";
+  if (code === "AccessDenied") return "No account with this Google email yet. Create an account first.";
   if (code === "CredentialsSignin") return "Wrong email or password.";
   return "Sign in failed. Please try again.";
 }
@@ -141,6 +141,8 @@ export function AuthForm({
             Sign in with Google
           </button>
         )}
+
+        {isSignUp && <p className="m-0 text-center text-[12px] text-[#5f6368]">A new account shows nothing until an admin gives it access.</p>}
 
         <p className="m-0 text-center text-[12px] text-[#5f6368]">
           {isSignUp ? "Already have an account? " : "No account yet? "}

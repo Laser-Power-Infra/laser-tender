@@ -10,6 +10,8 @@ export interface SessionUser {
   email: string;
   name: string | null;
   role: "ADMIN" | "USER" | "ASSET";
+  /** User.active: false = signed in but no access given yet; such a person sees only /waiting. */
+  access: boolean;
 }
 
 declare module "next-auth" {
@@ -24,7 +26,8 @@ const googleEnabled = Boolean(process.env.AUTH_GOOGLE_ID && process.env.AUTH_GOO
 // Do not derive this from NODE_ENV or NEXTAUTH_URL; set AUTH_COOKIE_SECURE=true only
 // once the app is actually served over https.
 
-// Google sign-in is allowlist only: the email must already exist in User and be active.
+// Anyone may make an account and sign in, but sees nothing until an admin gives access on /people (Puja, 30-Dec-26).
+// Google sign-in needs an account with that email first.
 function findByEmail(email: string) {
   return prisma.user.findUnique({ where: { email: email.trim().toLowerCase() } });
 }
@@ -51,8 +54,8 @@ export const authOptions: NextAuthOptions = {
         const password = credentials?.password || "";
         if (!email || !password) return null;
         const user = await prisma.user.findUnique({ where: { email } });
-        if (!user || !user.active || !(await verifyPassword(password, user.passwordHash))) return null;
-        return { id: user.id, email: user.email, name: user.name, role: user.role } as SessionUser;
+        if (!user || !(await verifyPassword(password, user.passwordHash))) return null;
+        return { id: user.id, email: user.email, name: user.name, role: user.role, access: user.active } as SessionUser;
       },
     }),
     ...(googleEnabled
@@ -70,32 +73,35 @@ export const authOptions: NextAuthOptions = {
       const email = profile?.email;
       if (!email || !(profile as { email_verified?: boolean }).email_verified) return false;
       const user = await findByEmail(email);
-      return Boolean(user?.active);
+      return Boolean(user);
     },
     async jwt({ token, user, account }) {
       if (user) {
         if (account?.provider === "google") {
           // `user` is the Google profile here; swap in our own DB identity.
           const dbUser = user.email ? await findByEmail(user.email) : null;
-          if (!dbUser?.active) return {};
+          if (!dbUser) return {};
           token.id = dbUser.id;
           token.role = dbUser.role;
+          token.access = dbUser.active;
           token.email = dbUser.email;
           token.name = dbUser.name ?? user.name;
         } else {
           token.id = user.id;
           token.role = (user as SessionUser).role;
+          token.access = (user as SessionUser).access;
         }
         return token;
       }
-      // Existing session: end it once the user is removed or deactivated.
+      // Existing session: end it once the user is removed; role and access are read fresh.
       if (token.id) {
         const dbUser = await prisma.user.findUnique({
           where: { id: token.id as string },
           select: { active: true, role: true },
         });
-        if (!dbUser?.active) return {};
+        if (!dbUser) return {};
         token.role = dbUser.role;
+        token.access = dbUser.active;
       }
       return token;
     },
@@ -105,6 +111,7 @@ export const authOptions: NextAuthOptions = {
         email: token.email as string,
         name: token.name ?? null,
         role: token.role as SessionUser["role"],
+        access: token.access === true,
       };
       return session;
     },
@@ -116,9 +123,16 @@ export const isGoogleLoginEnabled = googleEnabled;
 // so the sign-in page sends Google logins there. Unset = Google runs on the current address.
 export const googleOrigin = process.env.AUTH_GOOGLE_ORIGIN?.replace(/\/+$/, "");
 
-export async function getSessionUser(): Promise<SessionUser | null> {
+/** Whoever is signed in, with or without access. Only /waiting asks this; everything else uses getSessionUser or requireUser. */
+export async function getSignedInUser(): Promise<SessionUser | null> {
   const session = await getServerSession(authOptions);
   return session?.user?.id ? session.user : null;
+}
+
+/** The signed-in user who was given access; anyone else is null. */
+export async function getSessionUser(): Promise<SessionUser | null> {
+  const user = await getSignedInUser();
+  return user?.access ? user : null;
 }
 
 export async function requireUser(): Promise<SessionUser> {

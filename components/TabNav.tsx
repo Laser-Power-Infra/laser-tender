@@ -65,15 +65,16 @@ export function TabNav() {
   const { data: session, status } = useSession();
   // Edited summaries arrive after the first paint (the drafts show until then), so static pages stay static.
   const [saved, setSaved] = useState<Record<string, string>>({});
-  useEffect(() => { getPageSummariesAction().then(setSaved).catch(() => {}); }, [pathname]);
+  const access = !!session?.user.access; // no pages in the menu while signed out or without access
+  useEffect(() => { if (access) getPageSummariesAction().then(setSaved).catch(() => {}); }, [pathname, access]);
 
   return (
     <nav className="tab-nav" aria-label="Main" style={{ position: "fixed", top: 0, left: 0, right: 0, zIndex: 100 }}>
       {/* Only the part that reads ?tab= sits in the Suspense boundary Next requires. The sign-in area must stay outside it:
           a suspended boundary hydrates late, after the session has loaded, and then no longer matches the server HTML. */}
       {/* the asset role sees only its own pages (proxy.ts also keeps it out of the others) */}
-      {session?.user.role !== "ASSET" && <Suspense fallback={<Groups tab={null} saved={saved} />}><GroupsForUrl saved={saved} /></Suspense>}
-      {session?.user.role && <Groups tab={null} saved={saved} role={session.user.role} />}
+      {access && session?.user.role !== "ASSET" && <Suspense fallback={<Groups tab={null} saved={saved} />}><GroupsForUrl saved={saved} /></Suspense>}
+      {access && session?.user.role && <Groups tab={null} saved={saved} role={session.user.role} />}
       <div className="ml-auto flex h-full items-center gap-1">
         {status === "authenticated" ? (
           <>
