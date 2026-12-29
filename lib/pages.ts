@@ -5,7 +5,7 @@
 // in the page status list; the saved text (table page_summary) then wins over the draft here.
 // No SQL here: this file is bundled into the browser for the navigation.
 
-export const GROUPS = ['Enquiry', 'Quotation and Cost', 'Masters', 'Attachments and Approvals', 'Supply and Performance', 'Contract Execution', 'Logistics', 'PV', 'Reports', 'Asset'] as const;
+export const GROUPS = ['Enquiry', 'Quotation and Cost', 'Masters', 'Attachments and Approvals', 'Supply and Performance', 'Contract Execution', 'Logistics', 'PV', 'Reports', 'Asset', 'People'] as const;
 export type Group = (typeof GROUPS)[number];
 
 // `roles`: only these roles (and ADMIN) see the page; the page itself checks it too, this only hides the link.
@@ -29,6 +29,7 @@ export const GROUP_SUMMARY: Record<Group, string> = {
   'Logistics': 'Laser freight from the ERP: material ready to ship, stock to plan trucks for, and when each FOR contract needs a truck booked.',
   'PV': 'Price variation for every docket with a PV clause: terms, base date, indices, calculated against billed.',
   'Asset': 'Company assets. Asset team and admins only.',
+  'People': 'Who has an account, and who may see the dashboard. Admins only.',
   'Reports': 'The status of every page, and the raw ERP lists of tenders, quotation lines and contract lines.',
 };
 
@@ -122,6 +123,8 @@ export const PAGES: Page[] = [
 
   { label: 'Car maintenance', group: 'Asset', href: '/asset/cars', roles: ['ASSET'],
     summary: 'Every tab of the Car Maintenance sheet: the full car list (users, insurance, road tax, PUC, documents), service records, service costs, car problems and service vendors.' },
+
+  { label: 'People', group: 'People', href: '/people', roles: ['ADMIN'], summary: GROUP_SUMMARY.People },
 
   { label: 'Page status', group: 'Reports', href: report('status'),
     summary: 'Every page of the dashboard with its status: built, or created and waiting for a source. Hover summaries are edited here.' },
