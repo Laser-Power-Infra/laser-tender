@@ -18,6 +18,7 @@ export interface SalesContractActionResponse<T = unknown> {
 }
 
 export async function getSalesContracts(): Promise<SalesContractActionResponse> {
+  await requireUser();
   try {
     if (!prisma) {
       return { success: false, data: [], error: "Database not available" };

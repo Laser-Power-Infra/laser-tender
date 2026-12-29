@@ -51,6 +51,7 @@ export async function updateItemAction(id: string, values: Values) {
 
 /** Public, read-only: dropdown values for the form (keys from formFields().picklist). */
 export async function getPicklistOptions(keys: string[]): Promise<EnquiryWriteResponse<Record<string, string[]>>> {
+  await requireUser();
   try {
     return { success: true, data: await picklistOptions(pool, Array.isArray(keys) ? keys.map(String) : []) };
   } catch (err) {
