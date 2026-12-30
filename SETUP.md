@@ -279,6 +279,8 @@ signed-in user. Pages: `/signup`, `/signin`; **Sign out** is in the top bar.
   - Leave `AUTH_COOKIE_SECURE` unset while `:4173` is served over plain http.
 - **The first user to sign up becomes ADMIN**; everyone after that is USER. Create the
   admin account right after deploying. Roles are stored but nothing is restricted by role yet.
+- **A forgotten password** is reset by an admin on `/people` (a random one-time password, shown once); the person then
+  chooses their own on `/password`. Keep at least two admins, so one can reset the other.
 - The scheduled jobs (`/api/scheduler/*`, `/api/costing/*`) do not use login; they keep
   using `WORKER_API_KEY`.
 - Needs the `User` table from the `20261124120000_enquiry_platform` migration.

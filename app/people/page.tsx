@@ -3,6 +3,7 @@ import type { Metadata } from "next";
 import { prisma } from "@/lib/prisma";
 import { getSessionUser } from "@/lib/auth";
 import { setAccessAction, setAdminAction } from "@/actions/people";
+import { ResetPassword } from "@/components/ResetPassword";
 import { FilterTable } from "@/components/FilterTable";
 
 export const metadata: Metadata = { title: "People" };
@@ -23,21 +24,23 @@ export default async function PeoplePage({ searchParams }: { searchParams: Promi
       <p style={{ marginBottom: 12 }}>
         <b>{waiting}</b> without access, <b>{people.length - waiting}</b> with access. Anyone can make an account, but it shows nothing until you give access here.
         The app does not check that an email is really the person&apos;s, so ask the person before you give access.
+        A forgotten password is reset here: the person signs in with the one-time password and chooses their own by clicking their name at the top right.
       </p>
-      <FilterTable title="People" cols={["Name", "Email", "Role", "Account made", "Access", "Change"].map(label => ({ label }))}
+      <FilterTable title="People" cols={["Name", "Email", "Role", "Account made", "Access", "Change"].map(label => ({ label, width: label === "Change" ? 520 : undefined }))}
         rows={people.map(p => {
           const text = [p.name ?? "", p.email, ROLE[p.role], day(p.createdAt), p.active ? "Has access" : "No access", ""];
           return {
             text,
             cells: [...text.slice(0, 5), p.id === user.id ? "You" : (
-              <span key="change" style={{ display: "flex", gap: 8 }}><form action={setAccessAction}>
+              <span key="change" style={{ display: "flex", alignItems: "center", gap: 8, whiteSpace: "nowrap" }}><form action={setAccessAction}>
                 <input type="hidden" name="id" value={p.id} />
                 <button type="submit" name="access" value={p.active ? "take" : "give"} className="smartsheet-page-btn" aria-label={`${p.active ? "Remove" : "Give"} access: ${p.email}`}>{p.active ? "Remove access" : "Give access"}</button>
               </form>
               {p.active && <form action={setAdminAction}>
                 <input type="hidden" name="id" value={p.id} />
                 <button type="submit" name="admin" value={p.role === "ADMIN" ? "remove" : "make"} className="smartsheet-page-btn" aria-label={`${p.role === "ADMIN" ? "Remove admin" : "Make admin"}: ${p.email}`}>{p.role === "ADMIN" ? "Remove admin" : "Make admin"}</button>
-              </form>}</span>
+              </form>}
+              <ResetPassword id={p.id} email={p.email} /></span>
             )],
           };
         })} />

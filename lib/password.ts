@@ -1,4 +1,4 @@
-import { randomBytes, scrypt, timingSafeEqual } from "node:crypto";
+import { randomBytes, randomInt, scrypt, timingSafeEqual } from "node:crypto";
 import { promisify } from "node:util";
 
 const scryptAsync = promisify(scrypt) as (password: string, salt: Buffer, keylen: number) => Promise<Buffer>;
@@ -18,6 +18,14 @@ export async function verifyPassword(password: string, stored: string): Promise<
   if (expected.length !== KEY_LENGTH) return false;
   const actual = await scryptAsync(password, Buffer.from(saltHex, "hex"), KEY_LENGTH);
   return timingSafeEqual(actual, expected);
+}
+
+// No 0/O, 1/l/I: an admin may read it out on the phone.
+const LETTERS = "abcdefghjkmnpqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+
+/** A random password an admin hands to one person, who then chooses their own on /password. */
+export function oneTimePassword(length = 12): string {
+  return Array.from({ length }, () => LETTERS[randomInt(LETTERS.length)]).join("");
 }
 
 export interface SignUpInput {

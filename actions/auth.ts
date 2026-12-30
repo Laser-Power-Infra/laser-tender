@@ -1,7 +1,8 @@
 "use server";
 
 import { prisma } from "@/lib/prisma";
-import { hashPassword, parseSignUp, type SignUpInput } from "@/lib/password";
+import { hashPassword, parseSignUp, verifyPassword, type SignUpInput } from "@/lib/password";
+import { requireUser } from "@/lib/auth";
 
 export async function signUp(input: SignUpInput): Promise<{ success: boolean; error?: string }> {
   try {
@@ -25,4 +26,17 @@ export async function signUp(input: SignUpInput): Promise<{ success: boolean; er
     }
     return { success: false, error: "Could not create the account. Please try again." };
   }
+}
+
+/** A signed-in person chooses a new password for their own account. The present one is asked for again. */
+export async function changePasswordAction(_: { done?: boolean; error?: string }, f: FormData): Promise<{ done?: boolean; error?: string }> {
+  const { id } = await requireUser();
+  const present = String(f.get("present") ?? ""), next = String(f.get("next") ?? "");
+  if (next.length < 8) return { error: "The new password must be at least 8 characters." };
+  if (next !== String(f.get("again") ?? "")) return { error: "The two new passwords are not the same." };
+  if (next === present) return { error: "The new password must be different from the present one." };
+  const user = await prisma.user.findUnique({ where: { id }, select: { passwordHash: true } });
+  if (!user || !(await verifyPassword(present, user.passwordHash))) return { error: "The present password is not right." };
+  await prisma.user.update({ where: { id }, data: { passwordHash: await hashPassword(next) } });
+  return { done: true };
 }
