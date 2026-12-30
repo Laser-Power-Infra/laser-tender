@@ -142,6 +142,8 @@ export function AuthForm({
           </button>
         )}
 
+        {!isSignUp && <p className="m-0 text-center text-[12px] text-[#5f6368]">Forgot your password? Ask an admin to reset it.</p>}
+
         {isSignUp && <p className="m-0 text-center text-[12px] text-[#5f6368]">A new account shows nothing until an admin gives it access.</p>}
 
         <p className="m-0 text-center text-[12px] text-[#5f6368]">

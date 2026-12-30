@@ -78,9 +78,14 @@ export function TabNav() {
       <div className="ml-auto flex h-full items-center gap-1">
         {status === "authenticated" ? (
           <>
-            <span className="max-w-[220px] truncate text-[11px] font-semibold text-navy">
-              {session.user.name || session.user.email}
-            </span>
+            {/* The name opens "Change password"; a person without access has no such page yet. */}
+            {access ? (
+              <Link href="/password" title="Change password" className="max-w-[140px] shrink-0 truncate text-[11px] font-semibold text-navy hover:underline">
+                {session.user.name || session.user.email}
+              </Link>
+            ) : (
+              <span className="max-w-[220px] truncate text-[11px] font-semibold text-navy">{session.user.name || session.user.email}</span>
+            )}
             <button type="button" className="tab-btn" onClick={() => signOut({ callbackUrl: "/" })}>
               Sign out
             </button>

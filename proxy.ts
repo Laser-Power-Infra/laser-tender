@@ -6,10 +6,10 @@ import { getToken } from "next-auth/jwt";
 import { SESSION_COOKIE } from "@/lib/authCookie";
 import { prisma } from "@/lib/prisma";
 
-const OPEN = ["/signin", "/signup", "/api/auth", "/api/health", "/api/scheduler", "/api/gtp", "/api/costing/refresh", "/api/costing/parsed", "/api/users/reset-password"];
+const OPEN = ["/signin", "/signup", "/api/auth", "/api/health", "/api/scheduler", "/api/gtp", "/api/costing/refresh", "/api/costing/parsed"];
 const under = (path: string, list: string[]) => list.some(p => path === p || path.startsWith(`${p}/`));
 
-const ASSET_ALLOWED = ["/asset", "/api/auth", "/signin"];
+const ASSET_ALLOWED = ["/asset", "/password", "/api/auth", "/signin"];
 
 export async function proxy(req: NextRequest) {
   const token = await getToken({ req, cookieName: SESSION_COOKIE, secret: process.env.NEXTAUTH_SECRET });

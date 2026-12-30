@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { hashPassword, parseSignUp, verifyPassword } from "./password";
+import { hashPassword, oneTimePassword, parseSignUp, verifyPassword } from "./password";
 
 test("verifyPassword accepts the right password and rejects a wrong one", async () => {
   const hash = await hashPassword("correct horse");
@@ -29,4 +29,10 @@ test("parseSignUp trims, lowercases the email and validates", () => {
   assert.equal(parseSignUp({ name: "A", email: "not-an-email", password: "12345678" }).ok, false);
   assert.equal(parseSignUp({ name: "A", email: "a@b.co", password: "1234567" }).ok, false);
   assert.equal(parseSignUp({ name: " ", email: "a@b.co", password: "12345678" }).ok, false);
+});
+
+test("oneTimePassword is long, easy to read out and different every time", () => {
+  const made = Array.from({ length: 200 }, () => oneTimePassword());
+  assert.equal(new Set(made).size, 200);
+  for (const p of made) assert.match(p, /^[a-km-np-zA-HJ-NP-Z2-9]{12}$/);
 });
